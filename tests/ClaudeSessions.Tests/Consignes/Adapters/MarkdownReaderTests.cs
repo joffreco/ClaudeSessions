@@ -124,12 +124,50 @@ public sealed class MarkdownReaderTests
         Assert.IsType<RuleBlock>(document.Blocks[2]);
     }
 
-    /// <summary>A table is shown as its source text, so nothing is lost.</summary>
+    /// <summary>A pipe table becomes a table: its header first, then its rows, cell by cell.</summary>
     [Fact]
-    public void TableFallsBackToSource()
+    public void PipeTableBecomesATable()
     {
-        MarkdownDocument document = MarkdownReader.Read("| a | b |\n| - | - |\n| 1 | 2 |");
+        TableBlock table = Assert.IsType<TableBlock>(Assert.Single(MarkdownReader.Read("| a | b |\n| - | - |\n| 1 | 2 |\n| 3 | 4 |").Blocks));
 
-        Assert.Equal(new CodeBlock("", "| a | b |\n| - | - |\n| 1 | 2 |"), Assert.Single(document.Blocks));
+        Assert.Equal([true, false, false], table.Rows.Select(row => row.IsHeader));
+        Assert.Equal(
+            [["a", "b"], ["1", "2"], ["3", "4"]],
+            table.Rows.Select(row => row.Cells.Select(TextOf).ToArray()).ToArray());
+    }
+
+    /// <summary>Each column keeps the alignment its separator writes.</summary>
+    [Fact]
+    public void ColumnsKeepTheirAlignment()
+    {
+        TableBlock table = Assert.IsType<TableBlock>(Assert.Single(MarkdownReader.Read("| a | b | c | d |\n| --- | :-- | :-: | --: |\n| 1 | 2 | 3 | 4 |").Blocks));
+
+        Assert.Equal([TableAlignment.None, TableAlignment.Left, TableAlignment.Center, TableAlignment.Right], table.Alignments);
+    }
+
+    /// <summary>A cell keeps its bold and code.</summary>
+    [Fact]
+    public void CellsKeepTheirStyles()
+    {
+        TableBlock table = Assert.IsType<TableBlock>(Assert.Single(MarkdownReader.Read("| a |\n| - |\n| **gras** et `code` |").Blocks));
+
+        Assert.Equal(
+            [new MarkdownInline("gras", InlineStyle.Bold), new MarkdownInline(" et ", InlineStyle.None), new MarkdownInline("code", InlineStyle.Code)],
+            table.Rows[1].Cells[0].Inlines);
+    }
+
+    /// <summary>A row shorter than the header gets empty cells, so that every row has one cell per column.</summary>
+    [Fact]
+    public void ShortRowIsPadded()
+    {
+        TableBlock table = Assert.IsType<TableBlock>(Assert.Single(MarkdownReader.Read("| a | b | c |\n| - | - | - |\n| 1 |").Blocks));
+
+        Assert.Equal(3, table.Alignments.Count);
+        Assert.Equal(["1", "", ""], table.Rows[1].Cells.Select(TextOf));
+    }
+
+    private static string TextOf(TableCell cell)
+    {
+        return string.Concat(cell.Inlines.Select(inline => inline.Text)).Trim();
     }
 }

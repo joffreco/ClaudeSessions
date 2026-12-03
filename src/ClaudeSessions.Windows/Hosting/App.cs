@@ -1,8 +1,14 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Windows;
 using ClaudeSessions.Adapters;
+using ClaudeSessions.Adapters.Bridge;
 using ClaudeSessions.Adapters.Transcripts;
 using ClaudeSessions.Core.Application;
+using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Windows.Views;
 using Microsoft.Win32;
 
@@ -16,6 +22,8 @@ internal sealed class App : Application, IDisposable
     private WindowCoordinator? _coordinator;
     private SessionRecordWatcher? _records;
     private readonly SessionCommandPipe _commands = new();
+    private readonly TabStateFile _tabStates = new(AppPaths.TabStatesFile);
+    private BridgeServer? _bridge;
 
     private App(SingleInstanceGate gate)
     {
@@ -62,7 +70,7 @@ internal sealed class App : Application, IDisposable
         ZoomService zoom = new(preferences, settings.FontSize);
         WslCommandLine commandLine = new(settings);
         IdleSuspensionService sleep = new(preferences, new WslTabActivityProbe(settings.WslExecutable, commandLine), TimeProvider.System);
-        _coordinator = new WindowCoordinator(service, commandLine, settings, zoom, wheel, sleep);
+        _coordinator = new WindowCoordinator(service, commandLine, settings, zoom, wheel, sleep, _tabStates);
         _keyboard = new KeyboardRouter(wheel, _coordinator.ClearBadges);
         _coordinator.Start();
         WindowCoordinator coordinator = _coordinator;
@@ -71,9 +79,37 @@ internal sealed class App : Application, IDisposable
         _records.ApprovalRequested += tabId => Dispatcher.BeginInvoke(() => coordinator.OnApprovalRequested(tabId));
         _gate.ListenForActivation(() => Dispatcher.BeginInvoke(coordinator.Activate));
         // Messages typed in Conversations, and its new windows and tabs, are carried out from here.
-        _commands.Listen(new CoordinatorCommands(Dispatcher, coordinator));
+        CoordinatorCommands commands = new(Dispatcher, coordinator, new PermissionPromptFiles(AppPaths.SessionRecordsFolder));
+        _commands.Listen(commands);
+        if (settings.BridgePort > 0)
+        {
+            _bridge = StartBridge(settings, commands);
+        }
         SystemEvents.SessionSwitch += OnSessionSwitch;
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+    }
+
+    // The bridge to another device; a failure to start leaves the app as it is, with a message.
+    private static BridgeServer? StartBridge(AppSettings settings, CoordinatorCommands commands)
+    {
+        BridgeCertificates? certificates = null;
+        try
+        {
+            certificates = BridgeCertificates.LoadOrCreate(AppPaths.BridgeFolder);
+            BridgeServer bridge = new(
+                certificates,
+                new BridgeRoots(settings.ProjectsDirectory, settings.StatusLinesDirectory, AppPaths.SessionRecordsFolder, AppPaths.WorkspaceFile, AppPaths.TabStatesFile),
+                commands,
+                images: new BridgeImages(settings.WindowsPathOf(settings.SessionImagesFolder), settings.SessionImagesFolder));
+            bridge.Start(settings.BridgePort);
+            return bridge;
+        }
+        catch (Exception exception) when (exception is SocketException or IOException or UnauthorizedAccessException or CryptographicException)
+        {
+            certificates?.Dispose();
+            MessageBox.Show($"Le pont vers les autres appareils n'a pas démarré sur le port {settings.BridgePort} :\n\n{exception.Message}", "ClaudeSessions", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return null;
+        }
     }
 
     private void FollowWindowsMode()
@@ -108,10 +144,15 @@ internal sealed class App : Application, IDisposable
         base.OnSessionEnding(e);
     }
 
-    /// <summary>Stops the keyboard routing, the session switch and theme listening, the watching of the hook records and the command channel.</summary>
+    /// <summary>
+    /// Stops the keyboard routing, the session switch and theme listening, the watching of the hook records, the
+    /// command channel and the bridge, and publishes no tab state anymore, since no session runs from here.
+    /// </summary>
     public void Dispose()
     {
         _commands.Dispose();
+        _bridge?.Dispose();
+        _tabStates.Publish(new Dictionary<TabId, TabState>());
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         _keyboard?.Dispose();

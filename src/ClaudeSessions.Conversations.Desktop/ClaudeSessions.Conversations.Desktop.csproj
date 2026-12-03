@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>ClaudeSessions.Conversations.Desktop</RootNamespace>
+    <AssemblyName>ConversationsAvalonia</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ClaudeSessions.Conversations.Ui/ClaudeSessions.Conversations.Ui.csproj" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.0" />
+  </ItemGroup>
+</Project>

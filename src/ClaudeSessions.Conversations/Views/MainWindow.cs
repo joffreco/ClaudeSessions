@@ -53,9 +53,26 @@ internal sealed class MainWindow : Window
     private readonly ITranscriptSource _transcripts;
     private readonly ISessionCommands _commands;
     private readonly IStatusLineSource _statusLines;
+    private readonly ITabStateSource _tabStates;
+    private readonly AppSettings _settings;
+    private bool _updating;
     private readonly StackPanel _statusLine = new() { Margin = new Thickness(2, 6, 0, 0), Visibility = Visibility.Collapsed };
     private string _statusSignature = "";
     private HashSet<TabId>? _selectNewTabAmong;
+    private bool _promptFocusPending;
+    // The dialog of Claude Code shown above the field, which the hook offers until it is answered somewhere.
+    private readonly IPermissionPrompts _prompts;
+    private readonly ContentControl _promptCard = new() { Visibility = Visibility.Collapsed };
+    private PermissionPrompt? _cardPrompt;
+    private readonly HashSet<string> _answeredPrompts = [];
+    private readonly Dictionary<TabId, string?> _runningTools = [];
+    // When Escape was last sent, to read a second press soon after as the double Escape of Claude Code.
+    private long _lastEscape;
+    // Where each tab's session went back to, until its transcript moves on: the transcript keeps the old branch.
+    private readonly Dictionary<TabId, RewindPoint> _rewinds = [];
+    // The entries read from the selected tab's transcript, and those shown, fewer after a rewind.
+    private IReadOnlyList<ConversationEntry> _readEntries = [];
+    private IReadOnlyList<ConversationEntry> _shownList = [];
     private PendingPrompt? _pending;
     private int _shownEntries;
     private IReadOnlyList<SkillInfo> _skills = [];
@@ -99,10 +116,16 @@ internal sealed class MainWindow : Window
     private readonly TextBlock _activityText = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly StackPanel _activityLine = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(26, 6, 24, 0), MaxWidth = ConversationDocumentBuilder.ColumnWidth, Visibility = Visibility.Collapsed };
     private readonly DispatcherTimer _activityTimer = new() { Interval = ActivityPeriod };
+    // Checks that a message sent while the session waited has reached the transcript.
+    private readonly DispatcherTimer _pendingTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     private readonly Dictionary<TabId, TreeViewItem> _leaves = [];
     private readonly Dictionary<TabId, FrameworkElement> _tabSpinners = [];
+    private readonly Dictionary<TabId, TextBlock> _tabIdleMarks = [];
     private readonly HashSet<TabId> _working = [];
-    private readonly HashSet<TabId> _finishedUnseen = [];
+    // Tabs whose session waits for an answer in the terminal: a question of Claude or a plan to approve.
+    private readonly HashSet<TabId> _awaiting = [];
+    // The tab states ClaudeSessions published, which this window paints as ClaudeSessions does.
+    private IReadOnlyDictionary<TabId, TabState> _published = new Dictionary<TabId, TabState>();
     private bool _readingActivity;
     private readonly TextBlock _pinnedText = new() { TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.WordEllipsis, MaxHeight = 60 };
     private readonly Border _pinned;
@@ -116,30 +139,47 @@ internal sealed class MainWindow : Window
     /// <summary>Background of a tab whose turn ended while nobody watched it, a translucent green that reads in both modes.</summary>
     private static readonly SolidColorBrush FinishedTab = Frozen(Color.FromArgb(0x55, 0x16, 0xC6, 0x0C));
 
+    /// <summary>Background of a tab whose session waits for an answer, a translucent orange that reads in both modes.</summary>
+    private static readonly TimeSpan DoubleEscape = TimeSpan.FromMilliseconds(800);
+
+    private static readonly SolidColorBrush AwaitingTab = Frozen(Color.FromArgb(0x66, 0xF7, 0x93, 0x1E));
+
     /// <summary>Badge of the taskbar button when a turn ended while the window was not active: a green dot with a dark ring.</summary>
     private static readonly DrawingImage FinishedBadge = GreenBadge();
+
+    /// <summary>The green of ClaudeSessions' ✳, in front of a tab whose session waits for the user.</summary>
+    private static readonly SolidColorBrush IdleMark = Frozen(Color.FromRgb(0x16, 0xC6, 0x0C));
 
     /// <summary>Creates the window.</summary>
     /// <param name="tabs">Lists the tabs and their current session.</param>
     /// <param name="transcripts">Reads the conversations.</param>
     /// <param name="commands">Hands messages, new windows and new tabs to ClaudeSessions.</param>
     /// <param name="statusLines">Reads the status line Claude Code last showed for a session.</param>
+    /// <param name="tabStates">Reads the state of the tabs as ClaudeSessions paints them.</param>
+    /// <param name="prompts">The dialogs of Claude Code the hook offers, answered from the card above the field.</param>
     /// <param name="windowsPathOf">Turns a WSL path into the path Windows uses to reach it.</param>
     /// <param name="zoomFile">Keeps the zoom of the window between two runs.</param>
     /// <param name="sessionImagesFolder">The WSL folder where pasted images are saved for the sessions.</param>
+    /// <param name="settings">The settings, for the update.</param>
     public MainWindow(
         ConversationTabs tabs,
         ITranscriptSource transcripts,
         ISessionCommands commands,
         IStatusLineSource statusLines,
+        ITabStateSource tabStates,
+        IPermissionPrompts prompts,
         Func<string, string> windowsPathOf,
         ZoomFile zoomFile,
-        string sessionImagesFolder)
+        string sessionImagesFolder,
+        AppSettings settings)
     {
+        _settings = settings;
         _tabs = tabs;
         _transcripts = transcripts;
         _commands = commands;
+        _prompts = prompts;
         _statusLines = statusLines;
+        _tabStates = tabStates;
         _windowsPathOf = windowsPathOf;
         _images = new PastedImages(windowsPathOf, sessionImagesFolder);
         _images.Changed += OnPromptChanged;
@@ -195,6 +235,8 @@ internal sealed class MainWindow : Window
         ApplyZoom(_zoom);
         ShowEmpty("Lecture des onglets…");
         _tree.SelectedItemChanged += async (_, _) => await OnSelectionChangedAsync().ConfigureAwait(true);
+        _tree.PreviewMouseLeftButtonUp += (_, e) => OnTreeClicked(e);
+        _tree.PreviewKeyDown += (_, e) => OnTreeKey(e);
         Border suggestionFrame = new() { Child = _suggestionList, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(4) };
         suggestionFrame.SetResourceReference(Border.BackgroundProperty, "SolidBackgroundFillColorBaseBrush");
         suggestionFrame.SetResourceReference(Border.BorderBrushProperty, "CardStrokeColorDefaultBrush");
@@ -205,6 +247,7 @@ internal sealed class MainWindow : Window
         _prompt.PreviewKeyDown += async (_, e) => await OnPromptKeyAsync(e).ConfigureAwait(true);
         _send.Click += async (_, _) => await SendAsync().ConfigureAwait(true);
         _tabsTimer.Tick += async (_, _) => await RefreshTabsAsync().ConfigureAwait(true);
+        _pendingTimer.Tick += (_, _) => CheckPending();
         _conversationTimer.Tick += async (_, _) => await RefreshConversationAsync().ConfigureAwait(true);
         _activityTimer.Tick += async (_, _) => await RefreshActivityAsync().ConfigureAwait(true);
         Activated += (_, _) => MarkSeen();
@@ -276,8 +319,10 @@ internal sealed class MainWindow : Window
         menu.Items.Add(MenuItem("Ouvrir le dossier de l'onglet", "", OpenSelectedFolder, hasTab));
         menu.Items.Add(new Separator());
         menu.Items.Add(MenuItem("Ouvrir ClaudeSessions", "", () => Launch(ClaudeSessionsExecutable, "ClaudeSessions")));
+        menu.Items.Add(MenuItem("Réveiller les sessions de ClaudeSessions", "", () => _ = WakeSessionsAsync()));
         menu.Items.Add(MenuItem("Consignes", "", () => Launch(AppPaths.ConsignesExecutable, "Consignes")));
         menu.Items.Add(new Separator());
+        menu.Items.Add(MenuItem("Vérifier les mises à jour", "", () => _ = UpdateAsync()));
         menu.Items.Add(MenuItem("Quitter", "", Close));
         menu.IsOpen = true;
     }
@@ -318,8 +363,54 @@ internal sealed class MainWindow : Window
         }
     }
 
+    // After the tree item took the focus from the click: the prompt is ready for typing, with the tab's draft.
+    // When the conversation is not shown yet, the prompt takes the focus once it is.
+    private void FocusPromptSoon()
+    {
+        _promptFocusPending = true;
+        Dispatcher.BeginInvoke(FocusPendingPrompt, DispatcherPriority.Input);
+    }
+
+    private void FocusPendingPrompt()
+    {
+        if (_promptFocusPending && _selected is TabId && ReferenceEquals(_detail.Content, _conversationPanel))
+        {
+            _promptFocusPending = false;
+            _prompt.Focus();
+        }
+    }
+
+    // A click on a tab, not on a window or its arrow, hands the keyboard to the prompt.
+    private void OnTreeClicked(MouseButtonEventArgs e)
+    {
+        if (ItemUnder(e.OriginalSource as DependencyObject) is TreeViewItem { Tag: TabId })
+        {
+            FocusPromptSoon();
+        }
+    }
+
+    // In the list, the arrows move from tab to tab and Enter goes to the prompt.
+    private void OnTreeKey(KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None && _tree.SelectedItem is TreeViewItem { Tag: TabId })
+        {
+            FocusPrompt();
+            e.Handled = true;
+        }
+    }
+
+    private static TreeViewItem? ItemUnder(DependencyObject? element)
+    {
+        while (element is not null and not TreeViewItem)
+        {
+            element = element is Visual ? VisualTreeHelper.GetParent(element) : LogicalTreeHelper.GetParent(element);
+        }
+        return element as TreeViewItem;
+    }
+
     private void FocusTabs()
     {
+        _promptFocusPending = false;
         if (_tree.SelectedItem is TreeViewItem selected)
         {
             selected.Focus();
@@ -356,6 +447,12 @@ internal sealed class MainWindow : Window
         else if (e.Key == Key.T && modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
         {
             _ = OpenTabAsync(SelectedWindow());
+            e.Handled = true;
+        }
+        // Escape goes to the session as in its terminal, unless it closes the list of commands or voice typing.
+        else if (e.Key == Key.Escape && modifiers == ModifierKeys.None && !_suggestions.IsOpen && !VoiceTyping.IsOn && _selected is TabId)
+        {
+            _ = PressEscapeAsync();
             e.Handled = true;
         }
         else if (modifiers == ModifierKeys.None && e.Key is Key.PageUp or Key.PageDown && ScrollerOf(_viewer) is ScrollViewer scroll)
@@ -454,6 +551,8 @@ internal sealed class MainWindow : Window
         composer.Children.Add(_prompt);
         DockPanel.SetDock(composer, Dock.Bottom);
         panel.Children.Add(composer);
+        DockPanel.SetDock(_promptCard, Dock.Bottom);
+        panel.Children.Add(_promptCard);
         // While Claude works, a line under the conversation says so, as the spinner of the terminal does.
         _activityText.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
         FrameworkElement spinner = Spinner.Create(12);
@@ -543,8 +642,8 @@ internal sealed class MainWindow : Window
         }
     }
 
-    // Every tab's state, from the end of its transcript: a spinner while Claude works, green once a turn
-    // ended unseen, until the tab is shown in the active window.
+    // Every tab's state. The spinner and the colors are ClaudeSessions' own, read from what it publishes, so that
+    // every app shows the same; the transcripts tell what the messages depend on: a turn under way, a question.
     private async Task RefreshActivityAsync()
     {
         if (_readingActivity)
@@ -558,30 +657,23 @@ internal sealed class MainWindow : Window
             foreach (ConversationTab tab in _current.Values.ToList())
             {
                 Conversation? recent = await _transcripts.ReadRecentAsync(tab.Session).ConfigureAwait(true);
-                bool working = TurnActivity.Of(recent, now) is not null;
-                bool wasWorking = _working.Contains(tab.Id);
-                if (working)
-                {
-                    _working.Add(tab.Id);
-                    _finishedUnseen.Remove(tab.Id);
-                }
-                else if (wasWorking)
-                {
-                    _working.Remove(tab.Id);
-                    if (!IsWatched(tab.Id))
-                    {
-                        _finishedUnseen.Add(tab.Id);
-                        if (!IsActive)
-                        {
-                            TaskbarItemInfo ??= new System.Windows.Shell.TaskbarItemInfo();
-                            TaskbarItemInfo.Overlay = FinishedBadge;
-                        }
-                    }
-                }
+                TurnProgress? progress = TurnActivity.Of(recent, now);
+                SetMember(_awaiting, tab.Id, progress is { AwaitsAnswer: true });
+                SetMember(_working, tab.Id, progress is not null);
+                _runningTools[tab.Id] = progress?.RunningTool;
             }
             _working.IntersectWith(_current.Keys);
-            _finishedUnseen.IntersectWith(_current.Keys);
+            _awaiting.IntersectWith(_current.Keys);
+            IReadOnlyDictionary<TabId, TabState> previous = _published;
+            _published = await _tabStates.ReadAsync().ConfigureAwait(true);
+            if (!IsActive && _published.Any(state => state.Value.Attention != TabAttention.None && AttentionOf(previous, state.Key) == TabAttention.None))
+            {
+                TaskbarItemInfo ??= new System.Windows.Shell.TaskbarItemInfo();
+                TaskbarItemInfo.Overlay = FinishedBadge;
+            }
+            MarkSeen();
             PaintTabStates();
+            await RefreshPromptCardAsync().ConfigureAwait(true);
         }
         finally
         {
@@ -589,32 +681,75 @@ internal sealed class MainWindow : Window
         }
     }
 
-    private bool IsWatched(TabId tabId)
+    private static void SetMember(HashSet<TabId> set, TabId tabId, bool member)
     {
-        return IsActive && _selected == tabId;
+        if (member)
+        {
+            set.Add(tabId);
+        }
+        else
+        {
+            set.Remove(tabId);
+        }
+    }
+
+    private static TabAttention AttentionOf(IReadOnlyDictionary<TabId, TabState> states, TabId tabId)
+    {
+        return states.TryGetValue(tabId, out TabState? state) ? state.Attention : TabAttention.None;
+    }
+
+    private void PaintMark(TabId tabId)
+    {
+        TabMark mark = _published.TryGetValue(tabId, out TabState? state) ? state.Mark : TabMark.None;
+        if (_tabSpinners.TryGetValue(tabId, out FrameworkElement? spinner))
+        {
+            spinner.Visibility = mark == TabMark.Working ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (_tabIdleMarks.TryGetValue(tabId, out TextBlock? idle))
+        {
+            idle.Visibility = mark == TabMark.Idle ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     private void PaintTabStates()
     {
         foreach ((TabId tabId, TreeViewItem leaf) in _leaves)
         {
-            if (_tabSpinners.TryGetValue(tabId, out FrameworkElement? spinner))
-            {
-                spinner.Visibility = _working.Contains(tabId) ? Visibility.Visible : Visibility.Collapsed;
-            }
+            PaintMark(tabId);
             if (leaf.Header is Border header)
             {
-                header.Background = _finishedUnseen.Contains(tabId) ? FinishedTab : Brushes.Transparent;
+                header.Background = TabBackground(tabId);
             }
         }
     }
 
-    // The shown tab in the active window has been seen: its green goes, and the badge once no window needs it.
+    // ClaudeSessions' color for the tab, orange too while the transcript shows a question waiting, which the
+    // hook may not have signaled; the tab watched here shows none, its look being on its way to ClaudeSessions.
+    private SolidColorBrush TabBackground(TabId tabId)
+    {
+        if (_awaiting.Contains(tabId))
+        {
+            return AwaitingTab;
+        }
+        if (IsActive && _selected == tabId)
+        {
+            return Brushes.Transparent;
+        }
+        return AttentionOf(_published, tabId) switch
+        {
+            TabAttention.Approval => AwaitingTab,
+            TabAttention.Finished => FinishedTab,
+            _ => Brushes.Transparent,
+        };
+    }
+
+    // The tab shown in the active window has been seen: ClaudeSessions clears its color everywhere, and this
+    // window's badge goes.
     private void MarkSeen()
     {
-        if (IsActive && _selected is TabId tabId && _finishedUnseen.Remove(tabId))
+        if (IsActive && _selected is TabId tabId && AttentionOf(_published, tabId) != TabAttention.None)
         {
-            PaintTabStates();
+            _ = _commands.MarkSeenAsync(tabId);
         }
         if (IsActive && TaskbarItemInfo is not null)
         {
@@ -698,6 +833,7 @@ internal sealed class MainWindow : Window
             _tree.Items.Clear();
             _leaves.Clear();
             _tabSpinners.Clear();
+            _tabIdleMarks.Clear();
             foreach (IGrouping<int, ConversationTab> window in tabs.GroupBy(tab => tab.Window))
             {
                 TreeViewItem node = WindowNode(window.Key, window.First().WindowId);
@@ -730,6 +866,7 @@ internal sealed class MainWindow : Window
         {
             keep.BringIntoView();
             _ = OnSelectionChangedAsync();
+            FocusPromptSoon();
         }
     }
 
@@ -744,15 +881,19 @@ internal sealed class MainWindow : Window
         return node;
     }
 
-    // The tab's name and folder, after a spinner shown while Claude works; the frame turns green once a turn ended unseen.
+    // The tab's name and folder, after ClaudeSessions' mark: a spinner while Claude works, the green ✳ while its
+    // session waits for the user, nothing while it does not run; the frame takes ClaudeSessions' color.
     private Border TabHeader(ConversationTab tab)
     {
         StackPanel panel = new() { Orientation = Orientation.Horizontal };
         FrameworkElement spinner = Spinner.Create(10);
         spinner.Margin = new Thickness(0, 0, 6, 0);
-        spinner.Visibility = _working.Contains(tab.Id) ? Visibility.Visible : Visibility.Collapsed;
         _tabSpinners[tab.Id] = spinner;
         panel.Children.Add(spinner);
+        TextBlock idle = new() { Text = "✳", Foreground = IdleMark, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+        _tabIdleMarks[tab.Id] = idle;
+        panel.Children.Add(idle);
+        PaintMark(tab.Id);
         panel.Children.Add(new TextBlock { Text = tab.Title, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 200 });
         TextBlock folder = new() { Text = "  " + FolderName(tab.Cwd), VerticalAlignment = VerticalAlignment.Center, FontSize = 11 };
         folder.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
@@ -762,7 +903,7 @@ internal sealed class MainWindow : Window
             Child = panel,
             CornerRadius = new CornerRadius(4),
             Padding = new Thickness(4, 1, 6, 1),
-            Background = _finishedUnseen.Contains(tab.Id) ? FinishedTab : Brushes.Transparent,
+            Background = TabBackground(tab.Id),
         };
     }
 
@@ -778,13 +919,17 @@ internal sealed class MainWindow : Window
             _draftImages[previous] = _images.Take();
         }
         _selected = tabId;
+        // A conversation shown is one about to be written to: its session starts at once if it sleeps.
+        _ = _commands.WakeAsync(tabId);
         _prompt.Text = _drafts.GetValueOrDefault(tabId, "");
         _images.Restore(_draftImages.GetValueOrDefault(tabId) ?? []);
         _status.Text = "";
         _shownSession = null;
         _activityLine.Visibility = Visibility.Collapsed;
         MarkSeen();
+        ShowPromptCard(null);
         await RefreshConversationAsync().ConfigureAwait(true);
+        await RefreshPromptCardAsync().ConfigureAwait(true);
     }
 
     private async Task RefreshConversationAsync()
@@ -841,8 +986,11 @@ internal sealed class MainWindow : Window
         if (!ReferenceEquals(_detail.Content, _conversationPanel))
         {
             _detail.Content = _conversationPanel;
+            Dispatcher.BeginInvoke(FocusPendingPrompt, DispatcherPriority.Input);
         }
-        IReadOnlyList<ConversationEntry> entries = conversation?.Entries ?? [];
+        _readEntries = conversation?.Entries ?? [];
+        IReadOnlyList<ConversationEntry> entries = Rewound(tab, _readEntries);
+        _shownList = entries;
         bool otherSession = tab.Session != _shownSession;
         // A branch that went back before the first drawn entry, after /rewind, starts over.
         bool reset = otherSession || entries.Count < _firstShown;
@@ -909,6 +1057,10 @@ internal sealed class MainWindow : Window
         {
             bool final = ConversationDocumentBuilder.IsFinal(entries, index);
             List<Block> blocks = ConversationDocumentBuilder.Draw(entries[index], final, _windowsPathOf);
+            if (entries[index] is UserPrompt)
+            {
+                OfferRewind(blocks, index);
+            }
             _document.Blocks.AddRange(blocks);
             _drawn.Add((ConversationDocumentBuilder.Signature(entries[index], final), blocks));
         }
@@ -1092,6 +1244,24 @@ internal sealed class MainWindow : Window
         {
             return;
         }
+        if (text is "/rewind" or "/checkpoint")
+        {
+            _prompt.Clear();
+            await RewindAsync(null).ConfigureAwait(true);
+            return;
+        }
+        // A message typed while Claude waits for an answer would land in its dialog and be lost: the draft stays.
+        if (_cardPrompt is not null)
+        {
+            _status.Text = "Claude attend ta réponse, au-dessus du champ ; ton message est resté dans le champ.";
+            return;
+        }
+        if (_current.TryGetValue(tabId, out ConversationTab? addressed)
+            && TurnActivity.Of(await _transcripts.ReadRecentAsync(addressed.Session).ConfigureAwait(true), DateTimeOffset.UtcNow) is { AwaitsAnswer: true })
+        {
+            _status.Text = "Claude attend ta réponse à sa question ; ton message est resté dans le champ. Le bouton Terminal (Ctrl+Maj+G) mène à la question.";
+            return;
+        }
         _sending = true;
         _send.IsEnabled = false;
         _status.Text = "Envoi…";
@@ -1124,11 +1294,13 @@ internal sealed class MainWindow : Window
     private void ShowPending(TabId tabId, string text)
     {
         RemovePending();
-        Paragraph label = new(new Run("envoi… le message s'affichera dès que Claude Code l'aura pris en compte")) { Margin = new Thickness(0, 4, 0, 0), FontSize = 11, TextAlignment = TextAlignment.Right };
+        Run note = new("envoi… le message s'affichera dès que Claude Code l'aura pris en compte");
+        Paragraph label = new(note) { Margin = new Thickness(0, 4, 0, 0), FontSize = 11, TextAlignment = TextAlignment.Right };
         BlockUIContainer bubble = ConversationDocumentBuilder.Bubble(text, pending: true);
         bubble.Margin = new Thickness(0, 16, 0, 0);
         label.SetResourceReference(TextElement.ForegroundProperty, "TextFillColorSecondaryBrush");
-        _pending = new PendingPrompt(tabId, text, _shownEntries, [bubble, label]);
+        _pending = new PendingPrompt(tabId, text, _shownEntries, [bubble, label], note);
+        _pendingTimer.Start();
         // Sending means wanting to see what comes back.
         _stickToBottom = true;
         _document.Blocks.AddRange(_pending.Blocks);
@@ -1146,6 +1318,33 @@ internal sealed class MainWindow : Window
             _document.Blocks.Remove(block);
         }
         _pending = null;
+        _pendingTimer.Stop();
+    }
+
+    // A message still missing from the transcript while the session is idle did not get through: most likely its
+    // Enter was lost and it waits in the session's field. While the session works, Claude Code records it only at
+    // the end of the turn, so the check comes back later.
+    private void CheckPending()
+    {
+        if (_pending is null)
+        {
+            _pendingTimer.Stop();
+            return;
+        }
+        if (_working.Contains(_pending.TabId) && !_awaiting.Contains(_pending.TabId))
+        {
+            return;
+        }
+        _pendingTimer.Stop();
+        if (_selected == _pending.TabId && _prompt.Text.Trim().Length == 0)
+        {
+            _prompt.Text = _pending.Text;
+            _prompt.CaretIndex = _prompt.Text.Length;
+        }
+        _pending.Note.Text = _awaiting.Contains(_pending.TabId)
+            ? "Claude Code n'a pas pris ce message en compte, parce qu'il attendait ta réponse à une question. Le message est revenu dans le champ."
+            : "Claude Code n'a pas pris ce message en compte : il est sans doute resté dans le champ de la session, et il est revenu dans le tien. Le bouton Terminal (Ctrl+Maj+G) mène à la session.";
+        _pending.Note.SetResourceReference(TextElement.ForegroundProperty, "SystemFillColorCriticalBrush");
     }
 
     // Keeps the pending message last while new entries are drawn, and drops it once its prompt shows up.
@@ -1155,7 +1354,7 @@ internal sealed class MainWindow : Window
         {
             return;
         }
-        if (_pending.TabId != _selected || entries.Skip(_pending.EntriesAtSend).OfType<UserPrompt>().Any(prompt => prompt.Text.Trim() == _pending.Text))
+        if (_pending.TabId != _selected || entries.Skip(_pending.EntriesAtSend).OfType<UserPrompt>().Any(prompt => ImagePrompt.SameMessage(prompt.Text, _pending.Text)))
         {
             RemovePending();
             return;
@@ -1187,6 +1386,36 @@ internal sealed class MainWindow : Window
         {
             Report(await _commands.ShowTabAsync(tabId).ConfigureAwait(true));
         }
+    }
+
+    // Updates the apps, through ClaudeSessions when it runs; one update at a time.
+    private async Task UpdateAsync()
+    {
+        if (_updating)
+        {
+            return;
+        }
+        _updating = true;
+        try
+        {
+            await new UpdateFlow(this, _settings, _commands).RunAsync().ConfigureAwait(true);
+        }
+        finally
+        {
+            _updating = false;
+        }
+    }
+
+    // ClaudeSessions wakes the sessions of its tabs asleep or not shown yet.
+    private async Task WakeSessionsAsync()
+    {
+        WindowOutcome outcome = await _commands.WakeAllAsync().ConfigureAwait(true);
+        if (outcome == WindowOutcome.Done)
+        {
+            _status.Text = "ClaudeSessions réveille ses sessions, une par seconde.";
+            return;
+        }
+        Report(outcome);
     }
 
     // Asks ClaudeSessions for a new window; its tab is selected here once it shows up.
@@ -1225,6 +1454,209 @@ internal sealed class MainWindow : Window
             ? "Cette fenêtre n'est plus ouverte dans ClaudeSessions."
             : "ClaudeSessions ne répond pas : vérifie qu'il est ouvert et à jour.";
         MessageBox.Show(this, message, AppTitle, MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    // Shows the dialog the hook offers for the selected tab, while its session still waits on a tool; an answered
+    // or a vanished dialog goes. A card is drawn once per dialog, so that the choices made in it stay.
+    private async Task RefreshPromptCardAsync()
+    {
+        PermissionPrompt? prompt = null;
+        if (_selected is TabId tabId && _runningTools.GetValueOrDefault(tabId) is not null
+            && await _prompts.ReadAsync(tabId).ConfigureAwait(true) is PermissionPrompt read && !_answeredPrompts.Contains(read.Id) && _selected == tabId)
+        {
+            prompt = read;
+        }
+        ShowPromptCard(prompt);
+    }
+
+    private void ShowPromptCard(PermissionPrompt? prompt)
+    {
+        if (prompt?.Id == _cardPrompt?.Id)
+        {
+            return;
+        }
+        _cardPrompt = prompt;
+        if (prompt is null)
+        {
+            _promptCard.Content = null;
+            _promptCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+        _promptCard.Content = PromptCard.Create(
+            prompt,
+            answer => _ = AnswerPromptAsync(answer),
+            autoMode => _ = ApprovePlanAsync(autoMode),
+            complaint => _status.Text = complaint);
+        _promptCard.Visibility = Visibility.Visible;
+        _stickToBottom = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () => ScrollerOf(_viewer)?.ScrollToEnd());
+    }
+
+    private async Task AnswerPromptAsync(PermissionAnswer answer)
+    {
+        if (_selected is not TabId tabId)
+        {
+            return;
+        }
+        AnswerOutcome outcome = await _commands.AnswerAsync(tabId, answer).ConfigureAwait(true);
+        SettleCard(answer.PromptId, outcome, answer.Allow ? "Réponse envoyée à Claude." : "Refus envoyé à Claude.");
+    }
+
+    private async Task ApprovePlanAsync(bool autoMode)
+    {
+        if (_selected is not TabId tabId || _cardPrompt is not PermissionPrompt plan)
+        {
+            return;
+        }
+        AnswerOutcome outcome = await _commands.ApprovePlanAsync(tabId, autoMode).ConfigureAwait(true);
+        SettleCard(plan.Id, outcome, autoMode ? "Plan approuvé, en mode auto." : "Plan approuvé : chaque modification te sera demandée.");
+    }
+
+    // Once answered, or no longer waiting, a dialog goes; ClaudeSessions unreachable leaves it for another try.
+    private void SettleCard(string promptId, AnswerOutcome outcome, string done)
+    {
+        if (outcome is AnswerOutcome.Done or AnswerOutcome.Expired)
+        {
+            _answeredPrompts.Add(promptId);
+            if (_cardPrompt?.Id == promptId)
+            {
+                ShowPromptCard(null);
+            }
+            FocusPrompt();
+        }
+        _status.Text = outcome switch
+        {
+            AnswerOutcome.Done => done,
+            AnswerOutcome.Expired => "Ce dialogue n'attend plus de réponse : il en a déjà reçu une dans le terminal.",
+            AnswerOutcome.NoSuchTab => "Aucune fenêtre ouverte de ClaudeSessions n'a cet onglet.",
+            _ => "ClaudeSessions ne répond pas : il doit être ouvert et à jour.",
+        };
+    }
+
+    // Presses Escape in the session, which interrupts Claude, cancels a question or an approval, or closes a menu. A
+    // second press soon after, with an empty field and Claude idle, is the double Escape that opens the rewind menu
+    // in the terminal: Conversations opens its own instead, and does not send it.
+    private async Task PressEscapeAsync()
+    {
+        if (_selected is not TabId tabId)
+        {
+            return;
+        }
+        bool second = Stopwatch.GetElapsedTime(_lastEscape) < DoubleEscape && _prompt.Text.Trim().Length == 0 && !_working.Contains(tabId);
+        _lastEscape = second ? 0 : Stopwatch.GetTimestamp();
+        if (second)
+        {
+            await RewindAsync(null).ConfigureAwait(true);
+            return;
+        }
+        PromptOutcome outcome = await _commands.SendKeyAsync(tabId, SessionKey.Escape).ConfigureAwait(true);
+        _status.Text = outcome switch
+        {
+            PromptOutcome.Sent => "Échap envoyé à la session.",
+            PromptOutcome.NotRunning => "La session de cet onglet ne tourne pas : Échap n'a pas été envoyé.",
+            PromptOutcome.NoSuchTab => "Aucune fenêtre ouverte de ClaudeSessions n'a cet onglet.",
+            _ => "ClaudeSessions ne répond pas : il doit être ouvert et à jour.",
+        };
+    }
+
+    // A right click on one of the user's messages offers to go back to before it.
+    private void OfferRewind(List<Block> blocks, int entry)
+    {
+        foreach (Block block in blocks)
+        {
+            if (block is BlockUIContainer { Child: Border { Tag: ConversationDocumentBuilder.BubbleTag } bubble })
+            {
+                MenuItem item = new() { Header = "Revenir à avant ce message…" };
+                item.Click += async (_, _) => await RewindAsync(entry).ConfigureAwait(true);
+                bubble.ContextMenu = new ContextMenu { Items = { item } };
+            }
+        }
+    }
+
+    // Asks where to go back to and what to restore, then has ClaudeSessions drive the /rewind menu of the session.
+    // The transcript keeps the old branch until the next message, so the view cuts it itself meanwhile.
+    private async Task RewindAsync(int? entry)
+    {
+        if (_selected is not TabId tabId || !_current.TryGetValue(tabId, out ConversationTab? tab))
+        {
+            return;
+        }
+        List<(int Entry, UserPrompt Prompt)> prompts = [];
+        for (int index = 0; index < _shownList.Count; index++)
+        {
+            if (_shownList[index] is UserPrompt prompt)
+            {
+                prompts.Add((index, prompt));
+            }
+        }
+        if (prompts.Count == 0)
+        {
+            _status.Text = "Cette conversation n'a aucun message où revenir.";
+            return;
+        }
+        if (_working.Contains(tabId))
+        {
+            _status.Text = "Claude travaille : attends la fin du tour, ou interromps-le, avant de revenir en arrière.";
+            return;
+        }
+        int selected = entry is int wanted ? prompts.FindIndex(prompt => prompt.Entry == wanted) : prompts.Count - 1;
+        (int Index, RewindMode Mode)? choice = RewindDialog.Ask(this, [.. prompts.Select(prompt => prompt.Prompt)], selected < 0 ? prompts.Count - 1 : selected);
+        if (choice is not (int chosen, RewindMode mode))
+        {
+            return;
+        }
+        UserPrompt target = prompts[chosen].Prompt;
+        _status.Text = "Retour en arrière…";
+        RewindOutcome outcome = await _commands.RewindAsync(tabId, target.Text, prompts.Count - chosen, mode).ConfigureAwait(true);
+        _status.Text = Describe(outcome, mode);
+        if (outcome != RewindOutcome.Done || mode == RewindMode.Code)
+        {
+            return;
+        }
+        if (_readEntries.Count > 0)
+        {
+            _rewinds[tabId] = new RewindPoint(tab.Session, prompts[chosen].Entry, _readEntries.Count, _readEntries[^1].Timestamp);
+        }
+        if (_selected == tabId && _prompt.Text.Trim().Length == 0)
+        {
+            _prompt.Text = target.Text;
+            _prompt.CaretIndex = _prompt.Text.Length;
+        }
+        await RefreshConversationAsync().ConfigureAwait(true);
+        FocusPrompt();
+    }
+
+    // The entries to show: all of them, or those before the message a rewind went back to, as long as the
+    // transcript has not moved on since.
+    private IReadOnlyList<ConversationEntry> Rewound(ConversationTab tab, IReadOnlyList<ConversationEntry> entries)
+    {
+        if (!_rewinds.TryGetValue(tab.Id, out RewindPoint? point))
+        {
+            return entries;
+        }
+        if (point.Session == tab.Session && entries.Count == point.Count && entries[^1].Timestamp == point.LastTimestamp)
+        {
+            return [.. entries.Take(point.Keep)];
+        }
+        _rewinds.Remove(tab.Id);
+        return entries;
+    }
+
+    private static string Describe(RewindOutcome outcome, RewindMode mode)
+    {
+        return outcome switch
+        {
+            RewindOutcome.Done when mode == RewindMode.Code => "Les fichiers sont revenus à leur état d'avant ce message ; la conversation n'a pas changé.",
+            RewindOutcome.Done => (mode == RewindMode.CodeAndConversation ? "La conversation et les fichiers sont revenus" : "La conversation est revenue")
+                + " à avant ce message, qui est de nouveau dans le champ. Ton prochain message partira de là.",
+            RewindOutcome.NoSuchTab => "Aucune fenêtre ouverte de ClaudeSessions n'a cet onglet.",
+            RewindOutcome.NotRunning => "La session de cet onglet ne tourne pas : réveille-la d'abord.",
+            RewindOutcome.AwaitingApproval => "La session attend une approbation : réponds-y d'abord dans le terminal.",
+            RewindOutcome.MenuNotFound => "Le menu /rewind de Claude Code ne s'est pas affiché comme prévu, et rien n'a été restauré. Le bouton Terminal (Ctrl+Maj+G) permet de le faire à la main.",
+            RewindOutcome.MessageMismatch => "Le menu /rewind ne pointait pas sur ce message : il a été refermé sans rien restaurer. Le bouton Terminal (Ctrl+Maj+G) permet de le faire à la main.",
+            RewindOutcome.OptionUnavailable => "Claude Code n'offre pas cette restauration pour ce message, parce qu'aucun fichier n'a changé depuis. Rien n'a été restauré.",
+            _ => "ClaudeSessions ne répond pas : il doit être ouvert et à jour.",
+        };
     }
 
     private static string Describe(PromptOutcome outcome)
@@ -1279,5 +1711,7 @@ internal sealed class MainWindow : Window
     }
 
     // A message sent but not yet in the transcript, with the number of entries there were when it was sent.
-    private sealed record PendingPrompt(TabId TabId, string Text, int EntriesAtSend, IReadOnlyList<Block> Blocks);
+    private sealed record RewindPoint(SessionId Session, int Keep, int Count, DateTimeOffset? LastTimestamp);
+
+    private sealed record PendingPrompt(TabId TabId, string Text, int EntriesAtSend, IReadOnlyList<Block> Blocks, Run Note);
 }

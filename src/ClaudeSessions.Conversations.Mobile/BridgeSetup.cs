@@ -1,0 +1,110 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
+using System.Threading.Tasks;
+using ClaudeSessions.Adapters.Bridge;
+using ClaudeSessions.Conversations.Ui;
+
+namespace ClaudeSessions.Conversations.Mobile;
+
+/// <summary>
+/// How the phone reaches the bridge, from the files copied in the app's folder: <c>bridge.json</c>, the addresses
+/// of the computer to try in order (on the home Wi-Fi first) and the port, then the authority and the phone's
+/// certificate made by ClaudeSessions. When no address answers and <c>bridge.json</c> names where ipTracker keeps
+/// the house's public address, the phone signs in with Google, reads that address and tries it last.
+/// </summary>
+internal static class BridgeSetup
+{
+    private const string SettingsFile = "bridge.json";
+    private const string RefreshTokenFile = "firebase-refresh-token";
+
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+
+    /// <summary>Connects to the first address of the computer that answers.</summary>
+    /// <param name="folder">The app's folder, holding the settings and the certificates.</param>
+    /// <param name="privateFolder">The app's private folder, where the Firebase account is kept.</param>
+    /// <param name="cacheFolder">The app's cache folder, where what was read of the transcripts is kept.</param>
+    /// <returns>The services, through the bridge.</returns>
+    /// <exception cref="IOException">No address answered, or a file is missing.</exception>
+    public static async Task<ConversationServices> ConnectAsync(string folder, string privateFolder, string cacheFolder)
+    {
+        string snapshots = Path.Combine(cacheFolder, "transcripts");
+        string settingsPath = Path.Combine(folder, SettingsFile);
+        if (!File.Exists(settingsPath))
+        {
+            throw new IOException($"Il manque {SettingsFile} dans {folder}.");
+        }
+        Settings settings = JsonSerializer.Deserialize<Settings>(await File.ReadAllTextAsync(settingsPath).ConfigureAwait(false), JsonSerializerOptions.Web)
+            ?? throw new IOException($"{SettingsFile} est illisible.");
+        X509Certificate2 device = X509CertificateLoader.LoadPkcs12FromFile(Path.Combine(folder, BridgeCertificates.DeviceFile), null);
+        X509Certificate2 authority = X509CertificateLoader.LoadCertificateFromFile(Path.Combine(folder, BridgeCertificates.AuthorityFile));
+        List<string> failures = [];
+        foreach (string host in settings.Hosts)
+        {
+            if (await TryAsync(host, settings.Port, device, authority, snapshots, failures).ConfigureAwait(false) is ConversationServices services)
+            {
+                return services;
+            }
+        }
+        if (settings.HomeAddress is HomeAddressSettings home)
+        {
+            string? address = await HouseAddressAsync(home, privateFolder, failures).ConfigureAwait(false);
+            if (address is not null && !settings.Hosts.Contains(address)
+                && await TryAsync(address, settings.Port, device, authority, snapshots, failures).ConfigureAwait(false) is ConversationServices services)
+            {
+                return services;
+            }
+        }
+        throw new IOException("Aucune adresse du PC ne répond.\n" + string.Join("\n", failures));
+    }
+
+    private static async Task<ConversationServices?> TryAsync(string host, int port, X509Certificate2 device, X509Certificate2 authority, string snapshots, List<string> failures)
+    {
+        BridgeConnection connection = new(host, port, device, authority);
+        try
+        {
+            BridgeRoots roots = await connection.HelloAsync().ConfigureAwait(false);
+            return ConversationServices.Remote(connection, roots, snapshots);
+        }
+        catch (IOException exception)
+        {
+            connection.Dispose();
+            failures.Add($"{host} : {exception.InnerException?.Message ?? exception.Message}");
+            return null;
+        }
+    }
+
+    // The house's public address from ipTracker's collection, signing in with Google the first time.
+    private static async Task<string?> HouseAddressAsync(HomeAddressSettings home, string privateFolder, List<string> failures)
+    {
+        try
+        {
+            FirebaseAccount account = new(Http, home.ApiKey, Path.Combine(privateFolder, RefreshTokenFile));
+            string? idToken = await account.IdTokenAsync().ConfigureAwait(false);
+            if (idToken is null)
+            {
+                Android.App.Activity activity = MainActivity.Current ?? throw new IOException("L'app n'est pas affichée.");
+                string googleIdToken = await GoogleSignIn.IdTokenAsync(activity, home.WebClientId).ConfigureAwait(false);
+                await account.SignInWithGoogleAsync(googleIdToken).ConfigureAwait(false);
+                idToken = await account.IdTokenAsync().ConfigureAwait(false) ?? throw new IOException("Firebase n'a pas gardé le compte.");
+            }
+            string? address = await HomeAddress.LatestAsync(Http, home.Project, home.Collection, idToken).ConfigureAwait(false);
+            if (address is null)
+            {
+                failures.Add("ipTracker : aucune adresse enregistrée.");
+            }
+            return address;
+        }
+        catch (Exception exception) when (exception is IOException or HttpRequestException or TaskCanceledException or JsonException)
+        {
+            failures.Add("Adresse de la maison : " + exception.Message);
+            return null;
+        }
+    }
+
+    private sealed record Settings(IReadOnlyList<string> Hosts, int Port, HomeAddressSettings? HomeAddress);
+}

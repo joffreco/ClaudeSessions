@@ -1,5 +1,6 @@
 using System.Threading.Tasks;
 using System.Windows.Threading;
+using ClaudeSessions.Adapters.Transcripts;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Transcripts.Domain;
 using ClaudeSessions.Core.Transcripts.Interfaces;
@@ -9,7 +10,8 @@ namespace ClaudeSessions.Windows.Hosting;
 /// <summary>Carries out the commands Conversations sends, on the UI thread, through the coordinator.</summary>
 /// <param name="dispatcher">The UI thread.</param>
 /// <param name="coordinator">Drives the windows.</param>
-internal sealed class CoordinatorCommands(Dispatcher dispatcher, WindowCoordinator coordinator) : ISessionCommands
+/// <param name="prompts">The dialogs the hook offers, whose answers are handed to it.</param>
+internal sealed class CoordinatorCommands(Dispatcher dispatcher, WindowCoordinator coordinator, PermissionPromptFiles prompts) : ISessionCommands
 {
     /// <inheritdoc />
     public Task<PromptOutcome> SendPromptAsync(TabId tabId, string text)
@@ -37,5 +39,60 @@ internal sealed class CoordinatorCommands(Dispatcher dispatcher, WindowCoordinat
     public Task<WindowOutcome> OpenTabAsync(WindowId windowId)
     {
         return dispatcher.InvokeAsync(() => coordinator.NewTabIn(windowId)).Task;
+    }
+
+    /// <inheritdoc />
+    public Task<WindowOutcome> UpdateAsync()
+    {
+        return dispatcher.InvokeAsync(coordinator.UpdateFromConversations).Task;
+    }
+
+    /// <inheritdoc />
+    public Task<WindowOutcome> WakeAllAsync()
+    {
+        return dispatcher.InvokeAsync(() =>
+        {
+            coordinator.WakeAll();
+            return WindowOutcome.Done;
+        }).Task;
+    }
+
+    /// <inheritdoc />
+    public Task<RewindOutcome> RewindAsync(TabId tabId, string prompt, int steps, RewindMode mode)
+    {
+        return dispatcher.InvokeAsync(() => coordinator.RewindAsync(tabId, prompt, steps, mode)).Task.Unwrap();
+    }
+
+    /// <inheritdoc />
+    public Task<PromptOutcome> SendKeyAsync(TabId tabId, SessionKey key)
+    {
+        return dispatcher.InvokeAsync(() => coordinator.SendKey(tabId, key)).Task;
+    }
+
+    /// <inheritdoc />
+    public Task<WindowOutcome> MarkSeenAsync(TabId tabId)
+    {
+        return dispatcher.InvokeAsync(() => coordinator.MarkSeen(tabId)).Task;
+    }
+
+    /// <inheritdoc />
+    public Task<WindowOutcome> WakeAsync(TabId tabId)
+    {
+        return dispatcher.InvokeAsync(() => coordinator.Wake(tabId)).Task;
+    }
+
+    /// <inheritdoc />
+    public Task<AnswerOutcome> AnswerAsync(TabId tabId, PermissionAnswer answer)
+    {
+        return dispatcher.InvokeAsync(() =>
+            !coordinator.HasTab(tabId) ? AnswerOutcome.NoSuchTab
+            : prompts.Answer(tabId, answer) ? AnswerOutcome.Done
+            : AnswerOutcome.Expired).Task;
+    }
+
+    /// <inheritdoc />
+    public Task<AnswerOutcome> ApprovePlanAsync(TabId tabId, bool autoMode)
+    {
+        return dispatcher.InvokeAsync(() => coordinator.ApprovePlan(tabId, autoMode)).Task;
     }
 }

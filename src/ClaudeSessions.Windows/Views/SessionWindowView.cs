@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
@@ -118,6 +119,16 @@ internal sealed class SessionWindowView : Window
         Refresh();
     }
 
+    /// <summary>Tabs whose session does not run because they sleep or were never shown; a session that failed is left to its banner.</summary>
+    /// <returns>The tabs to wake, in their order.</returns>
+    public IReadOnlyList<TabId> TabsToWake()
+    {
+        return Model.Tabs
+            .Where(tab => _terminals.TryGetValue(tab.Id, out TabTerminal? terminal) && (terminal.IsSleeping || !terminal.WasLaunched))
+            .Select(tab => tab.Id)
+            .ToList();
+    }
+
     /// <summary>Tells whether a tab is asleep.</summary>
     /// <param name="tabId">The tab.</param>
     /// <returns>True when the tab was put to sleep and not launched since.</returns>
@@ -131,6 +142,13 @@ internal sealed class SessionWindowView : Window
         .Where(tab => _terminals.TryGetValue(tab.Id, out TabTerminal? terminal) && terminal.IsRunning
             && _statuses.TryGetValue(tab.Id, out SessionTitle? status) && status.Status is not null && !status.IsIdle)
         .Select(tab => tab.DisplayTitle);
+
+    /// <summary>The state of each tab as this window paints it, published for Conversations.</summary>
+    public IEnumerable<KeyValuePair<TabId, TabState>> TabStates => Model.Tabs.Select(tab => KeyValuePair.Create(tab.Id, new TabState(
+        !_statuses.TryGetValue(tab.Id, out SessionTitle? status) || status.Status is null ? TabMark.None
+            : status.IsIdle ? TabMark.Idle
+            : TabMark.Working,
+        _attention.AttentionOf(tab.Id))));
 
     /// <summary>The tabs of the window, as the quick switcher lists them.</summary>
     public IEnumerable<TabSwitchEntry> SwitchEntries => Model.Tabs.Select(tab => new TabSwitchEntry(tab.Id, tab.DisplayTitle, tab.Cwd, _attention.AttentionOf(tab.Id)));
@@ -279,6 +297,19 @@ internal sealed class SessionWindowView : Window
         RefreshChrome();
     }
 
+    /// <summary>
+    /// Records that the user looks at a tab in Conversations: its color goes, here and in every Conversations,
+    /// but an approval keeps blocking the messages, since Conversations does not show the question.
+    /// </summary>
+    /// <param name="tabId">The tab, which this window holds.</param>
+    public void MarkSeenElsewhere(TabId tabId)
+    {
+        if (_attention.SeenElsewhere(tabId))
+        {
+            RefreshChrome();
+        }
+    }
+
     /// <summary>Types a message sent from Conversations into a tab's session and submits it.</summary>
     /// <param name="tabId">The tab, which this window holds.</param>
     /// <param name="text">The message.</param>
@@ -296,6 +327,43 @@ internal sealed class SessionWindowView : Window
         return terminal.SubmitPrompt(text) ? PromptOutcome.Sent : PromptOutcome.NotRunning;
     }
 
+    /// <summary>Approves the plan a tab's session shows, asked by Conversations.</summary>
+    /// <param name="tabId">The tab, which this window holds.</param>
+    /// <param name="autoMode">True for « Yes, and use auto mode », false for « Yes, manually approve edits ».</param>
+    /// <returns>Done, Expired or NoSuchTab.</returns>
+    public AnswerOutcome ApprovePlan(TabId tabId, bool autoMode)
+    {
+        return _terminals.TryGetValue(tabId, out TabTerminal? terminal) ? terminal.ApprovePlan(autoMode) : AnswerOutcome.NoSuchTab;
+    }
+
+    /// <summary>Presses a key in a tab's terminal, asked by Conversations; it goes through even during an approval, which Escape cancels.</summary>
+    /// <param name="tabId">The tab, which this window holds.</param>
+    /// <param name="key">The key.</param>
+    /// <returns>Sent, NoSuchTab or NotRunning.</returns>
+    public PromptOutcome SendKey(TabId tabId, SessionKey key)
+    {
+        if (!_terminals.TryGetValue(tabId, out TabTerminal? terminal))
+        {
+            return PromptOutcome.NoSuchTab;
+        }
+        return terminal.SendKey(key) ? PromptOutcome.Sent : PromptOutcome.NotRunning;
+    }
+
+    /// <summary>Takes a tab's session back to before one of the user's messages, asked by Conversations.</summary>
+    /// <param name="tabId">The tab, which this window holds.</param>
+    /// <param name="prompt">The text of the message.</param>
+    /// <param name="steps">How far up the menu's list the message sits.</param>
+    /// <param name="mode">What to restore.</param>
+    /// <returns>What became of the rewind; nothing is typed while the session asks for an approval.</returns>
+    public Task<RewindOutcome> RewindAsync(TabId tabId, string prompt, int steps, RewindMode mode)
+    {
+        if (!_terminals.TryGetValue(tabId, out TabTerminal? terminal))
+        {
+            return Task.FromResult(RewindOutcome.NoSuchTab);
+        }
+        return _attention.AsksApproval(tabId) ? Task.FromResult(RewindOutcome.AwaitingApproval) : terminal.RewindAsync(prompt, steps, mode);
+    }
+
     /// <summary>Redraws the tab strip and shows the selected terminal, starting its session if needed.</summary>
     public void Refresh()
     {
@@ -303,7 +371,8 @@ internal sealed class SessionWindowView : Window
         TabId? selected = Model.SelectedTabId;
         foreach ((TabId tabId, TabTerminal terminal) in _terminals)
         {
-            terminal.Visibility = tabId == selected ? Visibility.Visible : Visibility.Collapsed;
+            // Hidden rather than collapsed: a session woken in the background starts at the size it will show.
+            terminal.Visibility = tabId == selected ? Visibility.Visible : Visibility.Hidden;
         }
         UpdateBanner(selected);
         if (selected is not TabId shown || !IsLoaded)
@@ -499,6 +568,7 @@ internal sealed class SessionWindowView : Window
         menu.Items.Add(ClosedWindowsMenu());
         menu.Items.Add(WheelLinesMenu());
         menu.Items.Add(SleepMenu());
+        menu.Items.Add(MenuItem("Réveiller tous les onglets", "", _coordinator.WakeAll));
         menu.Items.Add(new Separator());
         menu.Items.Add(ConsignesMenuItem());
         menu.Items.Add(new Separator());
@@ -607,6 +677,7 @@ internal sealed class SessionWindowView : Window
         }
         _tabRow?.LayoutTabs();
         RevealSelectedTab();
+        _coordinator.PublishTabStates();
     }
 
     private void RevealSelectedTab()
@@ -664,11 +735,12 @@ internal sealed class SessionWindowView : Window
         {
             return ChromePalette.SelectedTab;
         }
-        if (_attention.AsksApproval(tabId))
+        return _attention.AttentionOf(tabId) switch
         {
-            return ChromePalette.ApprovalTab;
-        }
-        return _attention.IsWaiting(tabId) ? ChromePalette.WaitingTab : ChromePalette.IdleTab;
+            TabAttention.Approval => ChromePalette.ApprovalTab,
+            TabAttention.Finished => ChromePalette.WaitingTab,
+            _ => ChromePalette.IdleTab,
+        };
     }
 
     /// <summary>
@@ -698,7 +770,7 @@ internal sealed class SessionWindowView : Window
         {
             return;
         }
-        _taskbarItem.Overlay = Model.Tabs.Any(tab => _attention.AsksApproval(tab.Id)) ? ChromePalette.ApprovalBadge : ChromePalette.WaitingBadge;
+        _taskbarItem.Overlay = Model.Tabs.Any(tab => _attention.AttentionOf(tab.Id) == TabAttention.Approval) ? ChromePalette.ApprovalBadge : ChromePalette.WaitingBadge;
     }
 
     private void UpdateBanner(TabId? selected)

@@ -7,16 +7,15 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
-using ClaudeSessions.Adapters;
 
-namespace ClaudeSessions.Windows.Hosting;
+namespace ClaudeSessions.Adapters;
 
 /// <summary>
-/// Updates the app from the WSL repository it was installed from: pulls and compares the commits, then,
+/// Updates the apps from the WSL repository they were installed from: pulls and compares the commits, then,
 /// once confirmed, publishes while the app keeps running and hands over to install.ps1, which waits for
-/// the app to exit, copies the new version and starts it again.
+/// the app to exit, copies the new version and starts it again. ClaudeSessions and Conversations both use it.
 /// </summary>
-internal static class SelfUpdater
+public static class SelfUpdater
 {
     private static readonly TimeSpan StepTimeout = TimeSpan.FromMinutes(10);
 
@@ -47,19 +46,20 @@ internal static class SelfUpdater
     }
 
     /// <summary>
-    /// Starts install.ps1 of the repository, hidden, so that it replaces the app once this process exits
-    /// and starts the new version.
+    /// Starts install.ps1 of the repository, hidden, so that it replaces the apps once this process exits
+    /// and starts the new version of the app that asked.
     /// </summary>
     /// <param name="source">The repository.</param>
+    /// <param name="app">The app to start again, ClaudeSessions or Conversations, as install.ps1 names it in -App.</param>
     /// <returns>Null when the installer started, else why it did not.</returns>
-    public static string? StartInstaller(InstallSource source)
+    public static string? StartInstaller(InstallSource source, string app)
     {
         // Not the app's working directory, the installation folder: the installer would lock the folder it replaces.
         ProcessStartInfo start = new("powershell.exe") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetTempPath() };
         string[] arguments =
         [
             "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", source.InstallerPath,
-            "-WaitForProcess", Environment.ProcessId.ToString(CultureInfo.InvariantCulture), "-Restart",
+            "-WaitForProcess", Environment.ProcessId.ToString(CultureInfo.InvariantCulture), "-Restart", "-App", app,
         ];
         foreach (string argument in arguments)
         {

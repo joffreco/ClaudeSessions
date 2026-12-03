@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using ClaudeSessions.Adapters.Transcripts;
 using ClaudeSessions.Core.Domain;
@@ -43,7 +44,102 @@ public sealed class SessionCommandPipeTests
         Assert.Equal(WindowOutcome.NoSuchWindow, await client.OpenWindowAsync());
         Assert.Equal(WindowOutcome.NoSuchWindow, await client.OpenTabAsync(Window));
         Assert.Equal(WindowOutcome.NoSuchWindow, await client.ShowTabAsync(Tab));
-        Assert.Equal(["window", "tab " + Window, "show " + Tab], received.Calls);
+        Assert.Equal(WindowOutcome.NoSuchWindow, await client.UpdateAsync());
+        Assert.Equal(WindowOutcome.NoSuchWindow, await client.WakeAllAsync());
+        Assert.Equal(["window", "tab " + Window, "show " + Tab, "update", "wake"], received.Calls);
+    }
+
+    /// <summary>A rewind carries the message, how far up it sits and what to restore, and its outcome comes back.</summary>
+    [Fact]
+    public async Task Rewinds_a_session()
+    {
+        string name = PipeName();
+        RecordingCommands received = new();
+        using SessionCommandPipe server = new(name);
+        server.Listen(received);
+
+        RewindOutcome outcome = await new SessionCommandPipe(name).RewindAsync(Tab, "Deux lignes\net « accents »", 3, RewindMode.Conversation);
+
+        Assert.Equal(RewindOutcome.OptionUnavailable, outcome);
+        Assert.Equal(["rewind " + Tab + " Deux lignes\net « accents » 3 Conversation"], received.Calls);
+    }
+
+    /// <summary>A key reaches the tab's terminal by its name, and its outcome comes back.</summary>
+    [Fact]
+    public async Task Presses_a_key()
+    {
+        string name = PipeName();
+        RecordingCommands received = new();
+        using SessionCommandPipe server = new(name);
+        server.Listen(received);
+
+        PromptOutcome outcome = await new SessionCommandPipe(name).SendKeyAsync(Tab, SessionKey.Escape);
+
+        Assert.Equal(PromptOutcome.NotRunning, outcome);
+        Assert.Equal(["key " + Tab + " Escape"], received.Calls);
+    }
+
+    /// <summary>A tab looked at in Conversations reaches ClaudeSessions, which answers whether a window holds it.</summary>
+    [Fact]
+    public async Task Marks_a_tab_seen()
+    {
+        string name = PipeName();
+        RecordingCommands received = new() { Opening = WindowOutcome.NoSuchWindow };
+        using SessionCommandPipe server = new(name);
+        server.Listen(received);
+
+        WindowOutcome outcome = await new SessionCommandPipe(name).MarkSeenAsync(Tab);
+
+        Assert.Equal(WindowOutcome.NoSuchWindow, outcome);
+        Assert.Equal(["seen " + Tab], received.Calls);
+    }
+
+    /// <summary>Showing a conversation wakes that tab alone, apart from the command that wakes them all.</summary>
+    [Fact]
+    public async Task Wakes_one_tab()
+    {
+        string name = PipeName();
+        RecordingCommands received = new() { Opening = WindowOutcome.Done };
+        using SessionCommandPipe server = new(name);
+        server.Listen(received);
+
+        WindowOutcome outcome = await new SessionCommandPipe(name).WakeAsync(Tab);
+
+        Assert.Equal(WindowOutcome.Done, outcome);
+        Assert.Equal(["waketab " + Tab], received.Calls);
+    }
+
+    /// <summary>An answer reaches ClaudeSessions whole, choices, message and remembering included.</summary>
+    [Fact]
+    public async Task Answers_a_dialog()
+    {
+        string name = PipeName();
+        RecordingCommands received = new();
+        using SessionCommandPipe server = new(name);
+        server.Listen(received);
+        SessionCommandPipe client = new(name);
+        PermissionAnswer answer = new("r1", true, "pourquoi « pas »", new Dictionary<string, string> { ["Quelle couleur ?"] = "Bleu, Rouge" }, true);
+
+        Assert.Equal(AnswerOutcome.Expired, await client.AnswerAsync(Tab, answer));
+        Assert.Equal(AnswerOutcome.Done, await client.ApprovePlanAsync(Tab, autoMode: false));
+        Assert.Equal(["answer " + Tab + " r1 True pourquoi « pas » Quelle couleur ?=Bleu, Rouge True", "approveplan " + Tab + " False"], received.Calls);
+    }
+
+    /// <summary>A rewind without a message or with no step up is invalid and left unanswered.</summary>
+    [Theory]
+    [InlineData("", 1)]
+    [InlineData("texte", 0)]
+    public async Task Refuses_an_invalid_rewind(string prompt, int steps)
+    {
+        string name = PipeName();
+        RecordingCommands received = new();
+        using SessionCommandPipe server = new(name);
+        server.Listen(received);
+
+        RewindOutcome outcome = await new SessionCommandPipe(name).RewindAsync(Tab, prompt, steps, RewindMode.Code);
+
+        Assert.Equal(RewindOutcome.Unreachable, outcome);
+        Assert.Empty(received.Calls);
     }
 
     /// <summary>Without ClaudeSessions listening, every command is unreachable, not an error.</summary>
@@ -54,6 +150,11 @@ public sealed class SessionCommandPipeTests
 
         Assert.Equal(PromptOutcome.Unreachable, await client.SendPromptAsync(Tab, "personne"));
         Assert.Equal(WindowOutcome.Unreachable, await client.OpenWindowAsync());
+        Assert.Equal(WindowOutcome.Unreachable, await client.UpdateAsync());
+        Assert.Equal(WindowOutcome.Unreachable, await client.WakeAllAsync());
+        Assert.Equal(RewindOutcome.Unreachable, await client.RewindAsync(Tab, "personne", 1, RewindMode.Conversation));
+        Assert.Equal(PromptOutcome.Unreachable, await client.SendKeyAsync(Tab, SessionKey.Escape));
+        Assert.Equal(WindowOutcome.Unreachable, await client.MarkSeenAsync(Tab));
     }
 
     private static string PipeName()
@@ -90,6 +191,55 @@ public sealed class SessionCommandPipeTests
         public Task<WindowOutcome> OpenTabAsync(WindowId windowId)
         {
             Calls.Add($"tab {windowId}");
+            return Task.FromResult(Opening);
+        }
+
+        public Task<WindowOutcome> UpdateAsync()
+        {
+            Calls.Add("update");
+            return Task.FromResult(Opening);
+        }
+
+        public Task<WindowOutcome> WakeAllAsync()
+        {
+            Calls.Add("wake");
+            return Task.FromResult(Opening);
+        }
+
+        public Task<RewindOutcome> RewindAsync(TabId tabId, string prompt, int steps, RewindMode mode)
+        {
+            Calls.Add($"rewind {tabId} {prompt} {steps} {mode}");
+            return Task.FromResult(RewindOutcome.OptionUnavailable);
+        }
+
+        public Task<PromptOutcome> SendKeyAsync(TabId tabId, SessionKey key)
+        {
+            Calls.Add($"key {tabId} {key}");
+            return Task.FromResult(PromptOutcome.NotRunning);
+        }
+
+        public Task<AnswerOutcome> AnswerAsync(TabId tabId, PermissionAnswer answer)
+        {
+            string answers = string.Join(";", (answer.Answers ?? new Dictionary<string, string>()).Select(pair => pair.Key + "=" + pair.Value));
+            Calls.Add($"answer {tabId} {answer.PromptId} {answer.Allow} {answer.Message} {answers} {answer.Remember}");
+            return Task.FromResult(AnswerOutcome.Expired);
+        }
+
+        public Task<AnswerOutcome> ApprovePlanAsync(TabId tabId, bool autoMode)
+        {
+            Calls.Add($"approveplan {tabId} {autoMode}");
+            return Task.FromResult(AnswerOutcome.Done);
+        }
+
+        public Task<WindowOutcome> MarkSeenAsync(TabId tabId)
+        {
+            Calls.Add($"seen {tabId}");
+            return Task.FromResult(Opening);
+        }
+
+        public Task<WindowOutcome> WakeAsync(TabId tabId)
+        {
+            Calls.Add($"waketab {tabId}");
             return Task.FromResult(Opening);
         }
     }

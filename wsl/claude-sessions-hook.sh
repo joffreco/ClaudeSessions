@@ -4,12 +4,19 @@
 # app has no such variable: its session is still recorded in ~/.claude/session-tabs, its approvals are not.
 # SessionStart: records which session runs in the tab, so the app follows /clear, /resume and forks, in
 # <tab_id>.json; the app, not SessionEnd, removes the record.
-# PermissionRequest: creates <tab_id>.approval, a one-shot signal the app reads and deletes; it decides
-# nothing, so Claude Code asks the user as usual. Silent, always exits 0.
+# PermissionRequest, and PreToolUse of AskUserQuestion or ExitPlanMode (a question of Claude, a plan to
+# approve, answered in the terminal like an approval): creates <tab_id>.approval, a one-shot signal the app
+# reads and deletes. A PermissionRequest also offers the dialog to Conversations: the hook writes
+# <tab_id>.request.json ({id, tool_name, tool_input, permission_suggestions, session_id}) and waits for
+# <tab_id>.answer.json with the same id ({id, decision}), which ClaudeSessions writes when the user answers in
+# Conversations; the decision goes back to Claude Code. Meanwhile the terminal shows the same dialog, and the
+# first answer wins: the hook gives up once the transcript records a tool result, or after an hour. Without
+# an answer it decides nothing, so Claude Code asks the user as usual. Always exits 0.
 # Input (stdin JSON): { session_id, transcript_path, cwd, hook_event_name, source }
 # A session counts as a tab when CLAUDE_SESSIONS_TAB holds a UUID and the nearest ancestor named claude
 # has the PID in CLAUDE_SESSIONS_TAB_PID (both set by claude-sessions-tab): a background copy or a
-# nested claude inherits the variables but not the PID, and is ignored.
+# nested claude inherits the variables but not the PID, and is ignored. Under no claude process at all, as in
+# Claude Code's background daemon, it counts when the session recorded for the tab is it or continues in it.
 
 tabs="${CLAUDE_SESSIONS_RECORDS:-$HOME/.claude/session-tabs}"
 uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
@@ -29,10 +36,54 @@ tab_session() {
     [[ "$pid" =~ ^[0-9]+$ ]] || return 1
     depth=$((depth + 1))
   done
-  return 1
+  continued_here
 }
 
-event=$(field hook_event_name)
+# A session carried on in a new one, as an automatic compaction does, may run in Claude Code's background daemon,
+# under no claude process: it is the tab's when the session recorded for the tab is this one, or continues in it.
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/claude-sessions-continuation.sh"
+continued_here() {
+  follow_continuation "$tabs" "$CLAUDE_SESSIONS_TAB" "$(field session_id)" "$input"
+}
+
+# Offers the dialog to Conversations and waits for its answer, as described above; prints the decision.
+offer() {
+  local base="$tabs/$CLAUDE_SESSIONS_TAB" id tmp transcript start size deadline
+  local request="$base.request.json" answer="$base.answer.json"
+  id=$(cat /proc/sys/kernel/random/uuid 2>/dev/null) || return
+  rm -f "$answer"
+  tmp=$(mktemp "$tabs/.tmp.XXXXXX") || return
+  if ! printf '%s' "$input" | jq -c --arg id "$id" \
+      '{id: $id, tool_name, tool_input, permission_suggestions: (.permission_suggestions // null), session_id}' > "$tmp" 2>/dev/null; then
+    rm -f "$tmp"
+    return
+  fi
+  mv -f "$tmp" "$request"
+  transcript=$(field transcript_path)
+  start=$(stat -c %s "$transcript" 2>/dev/null || echo 0)
+  deadline=$((SECONDS + 3600))
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    if [ -f "$answer" ] && [ "$(jq -r '.id // ""' "$answer" 2>/dev/null)" = "$id" ]; then
+      jq -c '{hookSpecificOutput: {hookEventName: "PermissionRequest", decision: .decision}}' "$answer" 2>/dev/null
+      rm -f "$answer" "$request"
+      return
+    fi
+    # Another request took the place of this one, or the app withdrew it.
+    [ "$(jq -r '.id // ""' "$request" 2>/dev/null)" = "$id" ] || return
+    size=$(stat -c %s "$transcript" 2>/dev/null || echo 0)
+    if [ "$size" -gt "$start" ] && tail -c +"$((start + 1))" "$transcript" 2>/dev/null | grep -q '"tool_result"'; then
+      break
+    fi
+    sleep 0.4
+  done
+  [ "$(jq -r '.id // ""' "$request" 2>/dev/null)" = "$id" ] && rm -f "$request"
+}
+
+hook_event=$(field hook_event_name)
+event=$hook_event
+if [ "$event" = "PreToolUse" ]; then
+  case "$(field tool_name)" in AskUserQuestion|ExitPlanMode) event=PermissionRequest ;; *) exit 0 ;; esac
+fi
 [ "$event" = "SessionStart" ] || { [ "$event" = "PermissionRequest" ] && [ -n "$CLAUDE_SESSIONS_RECORDS" ]; } || exit 0
 [ "$CLAUDE_CODE_ENTRYPOINT" = "cli" ] || exit 0
 [[ "$(field session_id)" =~ ^[A-Za-z0-9-]+$ ]] || exit 0
@@ -41,6 +92,7 @@ tab_session || exit 0
 mkdir -p "$tabs"
 if [ "$event" = "PermissionRequest" ]; then
   : > "$tabs/$CLAUDE_SESSIONS_TAB.approval"
+  [ "$hook_event" = "PermissionRequest" ] && offer
   exit 0
 fi
 tmp=$(mktemp "$tabs/.tmp.XXXXXX") || exit 0

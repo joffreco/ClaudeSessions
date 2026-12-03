@@ -188,4 +188,35 @@ public sealed class AttentionTrackerTests
         Assert.False(_tracker.IsWaiting(_tab));
         Assert.False(_tracker.Observe(_tab, Idle, watched: false));
     }
+
+    /// <summary>A finished tab looked at from another device loses its color, as when looked at here.</summary>
+    [Fact]
+    public void A_look_elsewhere_clears_a_finished_tab()
+    {
+        _tracker.Observe(_tab, Working, watched: false);
+        _tracker.Observe(_tab, Idle, watched: false);
+
+        bool cleared = _tracker.SeenElsewhere(_tab);
+
+        Assert.True(cleared);
+        Assert.Equal(TabAttention.None, _tracker.AttentionOf(_tab));
+    }
+
+    /// <summary>
+    /// An approval looked at from another device loses its color but keeps blocking the messages, since the
+    /// question shows only in the terminal; a look here ends both.
+    /// </summary>
+    [Fact]
+    public void A_look_elsewhere_keeps_an_approval_blocking()
+    {
+        _tracker.RequestApproval(_tab, watched: false);
+
+        _tracker.SeenElsewhere(_tab);
+
+        Assert.Equal(TabAttention.None, _tracker.AttentionOf(_tab));
+        Assert.False(_tracker.IsWaiting(_tab));
+        Assert.True(_tracker.AsksApproval(_tab));
+        Assert.True(_tracker.Seen(_tab));
+        Assert.False(_tracker.AsksApproval(_tab));
+    }
 }

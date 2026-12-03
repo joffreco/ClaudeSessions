@@ -20,5 +20,10 @@ if [[ "$session" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
   mkdir -p "$dir"
   tmp=$(mktemp "$dir/.$session.XXXXXX") && printf '%s' "$output" > "$tmp" && mv -f "$tmp" "$dir/$session.txt"
   tmp=$(mktemp "$dir/.$session.XXXXXX") && printf '%s' "$input" > "$tmp" && mv -f "$tmp" "$dir/$session.json"
+  # The status line refreshes all the time: the first place to see that the tab's session went on in this one.
+  if [ -n "$CLAUDE_SESSIONS_RECORDS" ] && [[ "$CLAUDE_SESSIONS_TAB" =~ ^[0-9a-f-]{36}$ ]]; then
+    source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/claude-sessions-continuation.sh"
+    follow_continuation "$CLAUDE_SESSIONS_RECORDS" "$CLAUDE_SESSIONS_TAB" "$session" "$input" || true
+  fi
 fi
 exit "$status"

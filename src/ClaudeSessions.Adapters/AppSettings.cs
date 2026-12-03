@@ -30,6 +30,9 @@ public sealed record AppSettings
     /// <summary>How often the Consignes app reads the consignes folder, in seconds.</summary>
     public int ConsignesPollSeconds { get; init; } = 2;
 
+    /// <summary>TCP port of the bridge through which another device follows and drives the sessions; 0 leaves the bridge off.</summary>
+    public int BridgePort { get; init; }
+
     /// <summary>Folder where the sessions deposit their consignes, as Windows sees it.</summary>
     public string ConsignesDirectory => WindowsPathOf(WslHome.TrimEnd('/') + "/.claude/consignes");
 

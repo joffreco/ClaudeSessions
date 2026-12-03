@@ -29,6 +29,11 @@ Claude Sessions shortcut, and failures are shown in a message box.
 .PARAMETER Restart
 Start the app at the end, the new version or, after a failure, the previous one.
 
+.PARAMETER App
+The app that asked for the update and is started again with -Restart: ClaudeSessions (the default) or
+Conversations, which updates itself when ClaudeSessions does not run. Consignes and Conversations are
+also started again when they were running.
+
 .EXAMPLE
 powershell -ExecutionPolicy Bypass -File \\wsl.localhost\Debian\home\joff\Sources\ClaudeSessions\install.ps1
 #>
@@ -36,7 +41,9 @@ param(
     [string]$Source = (Join-Path $PSScriptRoot 'publish'),
     [switch]$NoStartup,
     [int]$WaitForProcess = 0,
-    [switch]$Restart
+    [switch]$Restart,
+    [ValidateSet('ClaudeSessions', 'Conversations')]
+    [string]$App = 'ClaudeSessions'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -73,7 +80,7 @@ function Wait-App {
     if ($updating) {
         $running = Get-Process -Id $WaitForProcess -ErrorAction SilentlyContinue
         if ($running -and -not $running.WaitForExit(60000)) {
-            throw "ClaudeSessions (process $WaitForProcess) did not exit within 60 seconds."
+            throw "$App (process $WaitForProcess) did not exit within 60 seconds."
         }
         $deadline = (Get-Date).AddSeconds(30)
         while ((Get-AppProcesses) -and (Get-Date) -lt $deadline) {
@@ -181,13 +188,13 @@ catch {
     $failure = $_
 }
 
-if ($Restart -and (Test-Path $exe)) {
+if ($Restart -and $App -eq 'ClaudeSessions' -and (Test-Path $exe)) {
     Start-Process -FilePath $exe -WorkingDirectory $target
 }
 if ($Restart -and $consignesWasRunning -and (Test-Path $consignesExe)) {
     Start-Process -FilePath $consignesExe -WorkingDirectory $target
 }
-if ($Restart -and $conversationsWasRunning -and (Test-Path $conversationsExe)) {
+if ($Restart -and ($conversationsWasRunning -or $App -eq 'Conversations') -and (Test-Path $conversationsExe)) {
     Start-Process -FilePath $conversationsExe -WorkingDirectory $target
 }
 

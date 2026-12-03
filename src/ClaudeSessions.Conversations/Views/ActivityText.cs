@@ -16,6 +16,11 @@ internal static class ActivityText
     /// <returns>The line.</returns>
     public static string Of(TurnProgress progress, DateTimeOffset now)
     {
+        if (progress.AwaitsAnswer)
+        {
+            return (progress.RunningTool == "ExitPlanMode" ? "Claude attend que tu approuves son plan" : "Claude attend ta réponse à sa question")
+                + " : réponds au-dessus du champ, ou dans le terminal (Ctrl+Maj+G)";
+        }
         List<string> parts = ["Claude travaille"];
         if (progress.Started is DateTimeOffset started)
         {

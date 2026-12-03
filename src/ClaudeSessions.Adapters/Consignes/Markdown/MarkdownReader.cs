@@ -5,13 +5,14 @@ using System.Text.RegularExpressions;
 using Markdig;
 using Markdig.Extensions.TaskLists;
 using Md = Markdig.Syntax;
+using MdTables = Markdig.Extensions.Tables;
 using MdInlines = Markdig.Syntax.Inlines;
 
 namespace ClaudeSessions.Adapters.Consignes.Markdown;
 
 /// <summary>
 /// Reads a consigne's Markdown with Markdig into the blocks the window draws. Only what a session writes is
-/// kept apart: headings, paragraphs, lists and tasks, code, quotations, rules; anything else (a table, raw
+/// kept apart: headings, paragraphs, lists and tasks, code, quotations, rules, pipe tables; anything else (raw
 /// HTML) is shown as its source text in a code block, so nothing is lost. The <c>&lt;!-- callback --&gt;</c>
 /// mark is never shown: on a task, it asks that ticking the task wakes the session. A
 /// <c>&lt;!-- result: &lt;name&gt; --&gt;</c> line becomes a field where the user pastes a result for the session.
@@ -62,6 +63,7 @@ public sealed partial class MarkdownReader
             Md.CodeBlock code => new CodeBlock("", code.Lines.ToString()),
             Md.QuoteBlock quote => new QuoteBlock(BlocksOf(quote)),
             Md.ListBlock list => ListOf(list),
+            MdTables.Table table => TableOf(table),
             Md.ThematicBreakBlock => new RuleBlock(),
             Md.HtmlBlock html when ResultMark().Match(html.Lines.ToString().Trim()) is { Success: true } mark => ResultFieldOf(mark),
             Md.LinkReferenceDefinitionGroup => null,
@@ -83,6 +85,57 @@ public sealed partial class MarkdownReader
             items.Add(new ListItemBlock(index, task?.Checked ?? false, BlocksOf(item), callback, PlainTextOf(first)));
         }
         return new ListBlock(list.IsOrdered, start, items);
+    }
+
+    // Rows shorter than the widest one get empty cells, so that every row has one cell per column.
+    private static TableBlock TableOf(MdTables.Table table)
+    {
+        List<MdTables.TableRow> rows = table.OfType<MdTables.TableRow>().ToList();
+        int columns = rows.Count == 0 ? 0 : rows.Max(row => row.OfType<MdTables.TableCell>().Count());
+        List<TableAlignment> alignments = [];
+        for (int column = 0; column < columns; column++)
+        {
+            alignments.Add(column < table.ColumnDefinitions.Count ? AlignmentOf(table.ColumnDefinitions[column].Alignment) : TableAlignment.None);
+        }
+        List<TableRow> drawn = [];
+        foreach (MdTables.TableRow row in rows)
+        {
+            List<TableCell> cells = row.OfType<MdTables.TableCell>().Select(CellOf).ToList();
+            while (cells.Count < columns)
+            {
+                cells.Add(new TableCell([]));
+            }
+            drawn.Add(new TableRow(cells, row.IsHeader));
+        }
+        return new TableBlock(alignments, drawn);
+    }
+
+    private static TableAlignment AlignmentOf(MdTables.TableColumnAlign? alignment)
+    {
+        return alignment switch
+        {
+            MdTables.TableColumnAlign.Left => TableAlignment.Left,
+            MdTables.TableColumnAlign.Center => TableAlignment.Center,
+            MdTables.TableColumnAlign.Right => TableAlignment.Right,
+            _ => TableAlignment.None,
+        };
+    }
+
+    // A cell holds paragraphs; their text is joined by a space.
+    private static TableCell CellOf(MdTables.TableCell cell)
+    {
+        List<MarkdownInline> inlines = [];
+        foreach (Md.ParagraphBlock paragraph in cell.OfType<Md.ParagraphBlock>())
+        {
+            if (inlines.Count > 0)
+            {
+                inlines.Add(new MarkdownInline(" ", InlineStyle.None));
+            }
+            inlines.AddRange(InlinesOf(paragraph.Inline));
+        }
+        // Markdig leaves empty literals where it trims the spaces around a cell's text.
+        inlines.RemoveAll(inline => inline.Text.Length == 0 && !inline.Style.HasFlag(InlineStyle.LineBreak));
+        return new TableCell(inlines);
     }
 
     private static TaskList? FirstTaskOf(Md.ListItemBlock item)

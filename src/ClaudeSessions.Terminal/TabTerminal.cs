@@ -1,4 +1,8 @@
 using System;
+using System.Diagnostics;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -6,6 +10,8 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using ClaudeSessions.Adapters;
+using ClaudeSessions.Adapters.Transcripts;
+using ClaudeSessions.Core.Transcripts.Domain;
 using Microsoft.Terminal.Wpf;
 
 namespace ClaudeSessions.Terminal;
@@ -21,6 +27,15 @@ public sealed class TabTerminal : Border
     private const string BracketedPasteStart = "\u001b[200~";
     private const string BracketedPasteEnd = "\u001b[201~";
     private const string RedrawKey = "\u000c";
+    private static readonly TimeSpan SubmitQuiet = TimeSpan.FromMilliseconds(150);
+    private static readonly TimeSpan SubmitMaxWait = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan MenuTimeout = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan MenuKeyPause = TimeSpan.FromMilliseconds(60);
+    // Long enough apart that two Escapes never read as the double Escape that opens the rewind menu.
+    private static readonly TimeSpan EscapePause = TimeSpan.FromMilliseconds(1200);
+    private const string UpKey = "\u001b[A";
+    private const string EscapeKey = "\u001b";
+    private const char BackspaceKey = '\u007f';
 
     private readonly string _fontFamily;
     private readonly Func<bool> _isDark;
@@ -30,6 +45,15 @@ public sealed class TabTerminal : Border
     private ConPtyConnection? _connection;
     private bool _redrawPending;
     private DateTimeOffset _lastTouched;
+    // Stopwatch timestamp of the last output, written on the connection's thread.
+    private long _lastOutput;
+    // What the session writes while a rewind drives its menu; null otherwise. Written on the connection's thread.
+    private readonly Lock _tapLock = new();
+    private StringBuilder? _tap;
+    // The last output of the session, to read a dialog drawn before the app was asked to answer it.
+    private readonly StringBuilder _recent = new();
+    private const int RecentKept = 64 * 1024;
+    private bool _rewinding;
 
     /// <summary>Creates an empty terminal; nothing runs until <see cref="Launch"/>.</summary>
     /// <param name="fontFamily">Font of the terminal.</param>
@@ -73,6 +97,16 @@ public sealed class TabTerminal : Border
         bool titled = false;
         connection.OutputObserved += data =>
         {
+            Interlocked.Exchange(ref _lastOutput, Stopwatch.GetTimestamp());
+            lock (_tapLock)
+            {
+                _tap?.Append(data);
+                _recent.Append(data);
+                if (_recent.Length > 2 * RecentKept)
+                {
+                    _recent.Remove(0, _recent.Length - RecentKept);
+                }
+            }
             if (OnOutputObserved(titles, data) && !titled)
             {
                 titled = true;
@@ -165,8 +199,10 @@ public sealed class TabTerminal : Border
 
     /// <summary>
     /// Types a message into the session and submits it with Enter. A message on several lines goes as a
-    /// bracketed paste, so that its line breaks stay in the message instead of submitting each line. A slash
-    /// command or a ! command on one line is typed key by key, as Claude Code only recognises them typed.
+    /// bracketed paste, so that its line breaks stay in the message instead of submitting each line; Enter
+    /// follows once the session has stopped drawing, since Claude Code loses an Enter that comes while it turns
+    /// the path of a pasted image into an attachment. A slash command or a ! command on one line is typed key by
+    /// key, as Claude Code only recognises them typed, and submitted at once.
     /// </summary>
     /// <param name="text">The message.</param>
     /// <returns>True when a session runs and received it.</returns>
@@ -178,9 +214,188 @@ public sealed class TabTerminal : Border
         }
         string message = text.Replace("\r\n", "\n", StringComparison.Ordinal);
         bool typed = !message.Contains('\n', StringComparison.Ordinal) && (message.StartsWith('/') || message.StartsWith('!'));
-        _connection.WriteInput(typed ? message : BracketedPasteStart + message + BracketedPasteEnd);
-        _connection.WriteInput("\r");
+        if (typed)
+        {
+            _connection.WriteInput(message + "\r");
+        }
+        else
+        {
+            _connection.WriteInput(BracketedPasteStart + message + BracketedPasteEnd);
+            _ = SubmitWhenSettledAsync(_connection);
+        }
         return true;
+    }
+
+    // Sends Enter once the output has settled, if the same process still runs.
+    private async Task SubmitWhenSettledAsync(ConPtyConnection connection)
+    {
+        await WaitForQuietAsync(SubmitMaxWait).ConfigureAwait(true);
+        if (ReferenceEquals(_connection, connection) && IsRunning)
+        {
+            connection.WriteInput("\r");
+        }
+    }
+
+    // Waits until the output has been quiet for a moment, at least that long and at most the given time (a session
+    // at work never stops drawing its spinner).
+    private async Task WaitForQuietAsync(TimeSpan max)
+    {
+        long start = Stopwatch.GetTimestamp();
+        await Task.Delay(SubmitQuiet).ConfigureAwait(true);
+        while (Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastOutput)) < SubmitQuiet && Stopwatch.GetElapsedTime(start) < max)
+        {
+            await Task.Delay(50).ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>
+    /// Takes the session back to before one of the user's messages through the <c>/rewind</c> menu of Claude Code,
+    /// reading the screen at each step: the menu must open, point at the chosen message once moved up, and offer the
+    /// restore wanted; otherwise it is closed and nothing is restored. Claude Code then puts the message back in its
+    /// field, which is emptied, so that the next message sent goes alone.
+    /// </summary>
+    /// <param name="prompt">The text of the message to go back to.</param>
+    /// <param name="steps">How far up the menu's list the message sits, the last one being 1.</param>
+    /// <param name="mode">What to restore.</param>
+    /// <returns>What became of the rewind.</returns>
+    public async Task<RewindOutcome> RewindAsync(string prompt, int steps, RewindMode mode)
+    {
+        if (!IsRunning || _connection is not ConPtyConnection connection)
+        {
+            return RewindOutcome.NotRunning;
+        }
+        if (_rewinding)
+        {
+            return RewindOutcome.MenuNotFound;
+        }
+        _rewinding = true;
+        lock (_tapLock)
+        {
+            _tap = new StringBuilder();
+        }
+        try
+        {
+            connection.WriteInput("/rewind\r");
+            if (!await WaitForScreenAsync(RewindMenuText.ListShown).ConfigureAwait(true))
+            {
+                await CloseMenuAsync(connection, 1).ConfigureAwait(true);
+                return RewindOutcome.MenuNotFound;
+            }
+            await WaitForQuietAsync(SubmitMaxWait).ConfigureAwait(true);
+            for (int step = 0; step < steps; step++)
+            {
+                connection.WriteInput(UpKey);
+                await Task.Delay(MenuKeyPause).ConfigureAwait(true);
+            }
+            lock (_tapLock)
+            {
+                _tap.Clear();
+            }
+            connection.WriteInput("\r");
+            if (!await WaitForScreenAsync(RewindMenuText.ChoicesShown).ConfigureAwait(true))
+            {
+                await CloseMenuAsync(connection, 2).ConfigureAwait(true);
+                return RewindOutcome.MenuNotFound;
+            }
+            await WaitForQuietAsync(SubmitMaxWait).ConfigureAwait(true);
+            string screen = RewindMenuText.Visible(TapText());
+            if (!screen.Contains(RewindMenuText.MessageKey(prompt), StringComparison.Ordinal))
+            {
+                await CloseMenuAsync(connection, 2).ConfigureAwait(true);
+                return RewindOutcome.MessageMismatch;
+            }
+            if (RewindMenuText.ChoiceKey(screen, mode) is not char key)
+            {
+                await CloseMenuAsync(connection, 2).ConfigureAwait(true);
+                return RewindOutcome.OptionUnavailable;
+            }
+            connection.WriteInput(key.ToString());
+            await WaitForQuietAsync(MenuTimeout).ConfigureAwait(true);
+            if (mode != RewindMode.Code && ReferenceEquals(_connection, connection))
+            {
+                // The field holds the message again, or its image marks: more Backspaces than characters empty it.
+                connection.WriteInput(new string(BackspaceKey, prompt.Length + 64));
+            }
+            return RewindOutcome.Done;
+        }
+        finally
+        {
+            lock (_tapLock)
+            {
+                _tap = null;
+            }
+            _rewinding = false;
+        }
+    }
+
+    /// <summary>
+    /// Approves the plan the session shows, choosing « Yes » in its dialog with the keys, after reading the dialog in
+    /// the last output: the hook of Claude Code may refuse a plan, not approve it.
+    /// </summary>
+    /// <param name="autoMode">True for « Yes, and use auto mode », false for « Yes, manually approve edits ».</param>
+    /// <returns>Done, or Expired when no plan dialog shows in the last output.</returns>
+    public AnswerOutcome ApprovePlan(bool autoMode)
+    {
+        if (!IsRunning || _connection is not ConPtyConnection connection)
+        {
+            return AnswerOutcome.Expired;
+        }
+        string recent;
+        lock (_tapLock)
+        {
+            recent = _recent.ToString();
+        }
+        string visible = RewindMenuText.Visible(recent);
+        int shown = visible.LastIndexOf(RewindMenuText.PlanShown, StringComparison.Ordinal);
+        if (shown < 0 || RewindMenuText.PlanApprovalKey(visible[shown..], autoMode) is not char key)
+        {
+            return AnswerOutcome.Expired;
+        }
+        connection.WriteInput(key.ToString());
+        return AnswerOutcome.Done;
+    }
+
+    private string TapText()
+    {
+        lock (_tapLock)
+        {
+            return _tap?.ToString() ?? "";
+        }
+    }
+
+    private async Task<bool> WaitForScreenAsync(string marker)
+    {
+        long start = Stopwatch.GetTimestamp();
+        while (Stopwatch.GetElapsedTime(start) < MenuTimeout)
+        {
+            if (RewindMenuText.Visible(TapText()).Contains(marker, StringComparison.Ordinal))
+            {
+                return true;
+            }
+            await Task.Delay(50).ConfigureAwait(true);
+        }
+        return false;
+    }
+
+    private async Task CloseMenuAsync(ConPtyConnection connection, int escapes)
+    {
+        for (int press = 0; press < escapes && ReferenceEquals(_connection, connection); press++)
+        {
+            connection.WriteInput(EscapeKey);
+            await Task.Delay(EscapePause).ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>Presses a key in the session, as if the user pressed it in the terminal.</summary>
+    /// <param name="key">The key.</param>
+    /// <returns>True when a session runs and received it.</returns>
+    public bool SendKey(SessionKey key)
+    {
+        return key switch
+        {
+            SessionKey.Escape => TypeText(EscapeKey),
+            _ => false,
+        };
     }
 
     /// <summary>Sends typed text to the session.</summary>

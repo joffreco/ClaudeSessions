@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
+    <RootNamespace>ClaudeSessions.Conversations.Mobile</RootNamespace>
+    <ApplicationId>ca.joffnet.conversations</ApplicationId>
+    <ApplicationTitle>Conversations</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>0.1</ApplicationDisplayVersion>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <!-- The APK is installed with adb install, not deployed by the IDE: it must hold its assemblies. -->
+    <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
+    <AndroidSdkDirectory>$(HOME)/Android/Sdk</AndroidSdkDirectory>
+    <JavaSdkDirectory>/usr/lib/jvm/java-17-openjdk-amd64</JavaSdkDirectory>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ClaudeSessions.Conversations.Ui/ClaudeSessions.Conversations.Ui.csproj" />
+    <PackageReference Include="Avalonia.Android" Version="12.2.0" />
+    <!-- Google sign-in through Android's Credential Manager, to read the house's address outside the home Wi-Fi. -->
+    <PackageReference Include="Xamarin.AndroidX.Credentials" Version="1.6.0.1" />
+    <PackageReference Include="Xamarin.AndroidX.Credentials.PlayServicesAuth" Version="1.6.0.2" />
+    <PackageReference Include="Xamarin.GoogleAndroid.Libraries.Identity.GoogleId" Version="1.1.0.13" />
+  </ItemGroup>
+</Project>

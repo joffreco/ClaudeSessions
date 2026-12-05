@@ -24,6 +24,12 @@ public sealed class PermissionPromptFiles : IPermissionPrompts
     /// <summary>Largest request read, in bytes: a plan can be long.</summary>
     public const int MaxRequestBytes = 1024 * 1024;
 
+    /// <summary>
+    /// Age beyond which a request is left aside: the hook gives up after an hour, so an older request was left by a
+    /// hook that was killed before it could remove it.
+    /// </summary>
+    public static readonly TimeSpan MaxRequestAge = TimeSpan.FromMinutes(65);
+
     private const string RequestSuffix = ".request.json";
     private const string AnswerSuffix = ".answer.json";
 
@@ -43,6 +49,14 @@ public sealed class PermissionPromptFiles : IPermissionPrompts
     public Task<PermissionPrompt?> ReadAsync(TabId tabId)
     {
         return Task.Run(() => RequestOf(tabId) is JsonObject request ? PromptOf(request) : null);
+    }
+
+    /// <summary>Tells whether Claude Code shows a dialog in a tab's session, whose answer the hook waits for.</summary>
+    /// <param name="tabId">The tab.</param>
+    /// <returns>True while the hook waits; a message typed meanwhile would land in the dialog.</returns>
+    public bool IsWaiting(TabId tabId)
+    {
+        return RequestOf(tabId) is JsonObject request && PromptOf(request) is not null;
     }
 
     /// <summary>Hands the user's answer to the hook that waits for it, on this computer.</summary>
@@ -130,8 +144,9 @@ public sealed class PermissionPromptFiles : IPermissionPrompts
     {
         try
         {
-            return _files.ReadSmall(Path.Combine(_directory, tabId + RequestSuffix), MaxRequestBytes) is byte[] bytes
-                ? JsonNode.Parse(bytes) as JsonObject
+            FileSlice? slice = _files.Read(Path.Combine(_directory, tabId + RequestSuffix), 0, MaxRequestBytes);
+            return slice is { ReachesEnd: true } && DateTimeOffset.UtcNow - slice.LastWrite <= MaxRequestAge
+                ? JsonNode.Parse(slice.Data) as JsonObject
                 : null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)

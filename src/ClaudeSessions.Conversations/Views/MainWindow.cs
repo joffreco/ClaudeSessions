@@ -1651,7 +1651,7 @@ internal sealed class MainWindow : Window
                 + " à avant ce message, qui est de nouveau dans le champ. Ton prochain message partira de là.",
             RewindOutcome.NoSuchTab => "Aucune fenêtre ouverte de ClaudeSessions n'a cet onglet.",
             RewindOutcome.NotRunning => "La session de cet onglet ne tourne pas : réveille-la d'abord.",
-            RewindOutcome.AwaitingApproval => "La session attend une approbation : réponds-y d'abord dans le terminal.",
+            RewindOutcome.AwaitingApproval => "Claude attend ta réponse au dialogue ci-dessus : réponds-y d'abord.",
             RewindOutcome.MenuNotFound => "Le menu /rewind de Claude Code ne s'est pas affiché comme prévu, et rien n'a été restauré. Le bouton Terminal (Ctrl+Maj+G) permet de le faire à la main.",
             RewindOutcome.MessageMismatch => "Le menu /rewind ne pointait pas sur ce message : il a été refermé sans rien restaurer. Le bouton Terminal (Ctrl+Maj+G) permet de le faire à la main.",
             RewindOutcome.OptionUnavailable => "Claude Code n'offre pas cette restauration pour ce message, parce qu'aucun fichier n'a changé depuis. Rien n'a été restauré.",
@@ -1665,7 +1665,7 @@ internal sealed class MainWindow : Window
         {
             PromptOutcome.Sent => $"Envoyé à {DateTime.Now.ToString("HH:mm", CultureInfo.CurrentCulture)}.",
             PromptOutcome.SentToMenu => "Cette commande ouvre un menu : il s'affiche dans ClaudeSessions, au premier plan, où tu fais ton choix.",
-            PromptOutcome.AwaitingApproval => "La session attend une autorisation : réponds d'abord dans ClaudeSessions, puis renvoie le message.",
+            PromptOutcome.AwaitingApproval => "Claude attend ta réponse au dialogue ci-dessus : réponds-y, puis renvoie le message.",
             PromptOutcome.NotRunning => "La session de cet onglet ne tourne pas (onglet en veille, ou pas encore affiché depuis le démarrage) : ouvre-le dans ClaudeSessions, puis renvoie le message.",
             PromptOutcome.NoSuchTab => "Cet onglet n'est plus ouvert dans ClaudeSessions.",
             _ => "ClaudeSessions ne répond pas : vérifie qu'il est ouvert et à jour.",

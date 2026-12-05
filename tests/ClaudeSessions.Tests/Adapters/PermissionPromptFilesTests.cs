@@ -57,6 +57,20 @@ public sealed class PermissionPromptFilesTests : IDisposable
         Assert.Equal("# Plan\n1. Faire", prompt?.Plan);
     }
 
+    /// <summary>A live request blocks the messages; none, or one older than the hook's wait, does not.</summary>
+    [Fact]
+    public void Waits_only_while_a_recent_request_exists()
+    {
+        PermissionPromptFiles prompts = new(_folder.Path);
+        Assert.False(prompts.IsWaiting(Tab));
+
+        Request("""{"id":"r6","tool_name":"Bash","tool_input":{"command":"ls"}}""");
+        Assert.True(prompts.IsWaiting(Tab));
+
+        File.SetLastWriteTimeUtc(Path.Combine(_folder.Path, Tab + ".request.json"), DateTime.UtcNow - PermissionPromptFiles.MaxRequestAge - TimeSpan.FromMinutes(1));
+        Assert.False(prompts.IsWaiting(Tab));
+    }
+
     /// <summary>Without a request, or with a broken one, nothing waits.</summary>
     [Fact]
     public async Task Reads_nothing_without_a_valid_request()

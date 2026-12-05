@@ -184,7 +184,7 @@ internal static class Wording
         {
             PromptOutcome.Sent => $"Envoyé à {DateTime.Now.ToString("HH:mm", French)}.",
             PromptOutcome.SentToMenu => "Cette commande ouvre un menu : il s'affiche dans ClaudeSessions, sur le PC.",
-            PromptOutcome.AwaitingApproval => "La session attend une autorisation : réponds d'abord dans ClaudeSessions, puis renvoie le message.",
+            PromptOutcome.AwaitingApproval => "Claude attend ta réponse au dialogue ci-dessus : réponds-y, puis renvoie le message.",
             PromptOutcome.NotRunning => "La session de cet onglet ne tourne pas (onglet en veille, ou pas encore affiché depuis le démarrage) : réveille-la, puis renvoie le message.",
             PromptOutcome.NoSuchTab => "Cet onglet n'est plus ouvert dans ClaudeSessions.",
             _ => "ClaudeSessions ne répond pas : vérifie qu'il est ouvert et à jour.",

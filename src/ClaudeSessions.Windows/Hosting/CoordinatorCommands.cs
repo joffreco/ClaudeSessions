@@ -7,7 +7,10 @@ using ClaudeSessions.Core.Transcripts.Interfaces;
 
 namespace ClaudeSessions.Windows.Hosting;
 
-/// <summary>Carries out the commands Conversations sends, on the UI thread, through the coordinator.</summary>
+/// <summary>
+/// Carries out the commands Conversations sends, on the UI thread, through the coordinator. Nothing is typed in a
+/// session while Claude Code shows a dialog whose answer the hook waits for, since the keys would answer it.
+/// </summary>
 /// <param name="dispatcher">The UI thread.</param>
 /// <param name="coordinator">Drives the windows.</param>
 /// <param name="prompts">The dialogs the hook offers, whose answers are handed to it.</param>
@@ -16,7 +19,9 @@ internal sealed class CoordinatorCommands(Dispatcher dispatcher, WindowCoordinat
     /// <inheritdoc />
     public Task<PromptOutcome> SendPromptAsync(TabId tabId, string text)
     {
-        return dispatcher.InvokeAsync(() => coordinator.SubmitPrompt(tabId, text)).Task;
+        return prompts.IsWaiting(tabId)
+            ? Task.FromResult(PromptOutcome.AwaitingApproval)
+            : dispatcher.InvokeAsync(() => coordinator.SubmitPrompt(tabId, text)).Task;
     }
 
     /// <inheritdoc />
@@ -60,7 +65,9 @@ internal sealed class CoordinatorCommands(Dispatcher dispatcher, WindowCoordinat
     /// <inheritdoc />
     public Task<RewindOutcome> RewindAsync(TabId tabId, string prompt, int steps, RewindMode mode)
     {
-        return dispatcher.InvokeAsync(() => coordinator.RewindAsync(tabId, prompt, steps, mode)).Task.Unwrap();
+        return prompts.IsWaiting(tabId)
+            ? Task.FromResult(RewindOutcome.AwaitingApproval)
+            : dispatcher.InvokeAsync(() => coordinator.RewindAsync(tabId, prompt, steps, mode)).Task.Unwrap();
     }
 
     /// <inheritdoc />

@@ -298,13 +298,12 @@ internal sealed class SessionWindowView : Window
     }
 
     /// <summary>
-    /// Records that the user looks at a tab in Conversations: its color goes, here and in every Conversations,
-    /// but an approval keeps blocking the messages, since Conversations does not show the question.
+    /// Records that the user looks at a tab in Conversations: its color goes, here and in every Conversations.
     /// </summary>
     /// <param name="tabId">The tab, which this window holds.</param>
     public void MarkSeenElsewhere(TabId tabId)
     {
-        if (_attention.SeenElsewhere(tabId))
+        if (_attention.Seen(tabId))
         {
             RefreshChrome();
         }
@@ -313,16 +312,12 @@ internal sealed class SessionWindowView : Window
     /// <summary>Types a message sent from Conversations into a tab's session and submits it.</summary>
     /// <param name="tabId">The tab, which this window holds.</param>
     /// <param name="text">The message.</param>
-    /// <returns>What became of it; nothing is sent while the session asks for an approval, which Enter would answer.</returns>
+    /// <returns>What became of it.</returns>
     public PromptOutcome SubmitPrompt(TabId tabId, string text)
     {
         if (!_terminals.TryGetValue(tabId, out TabTerminal? terminal))
         {
             return PromptOutcome.NoSuchTab;
-        }
-        if (_attention.AsksApproval(tabId))
-        {
-            return PromptOutcome.AwaitingApproval;
         }
         return terminal.SubmitPrompt(text) ? PromptOutcome.Sent : PromptOutcome.NotRunning;
     }
@@ -354,14 +349,10 @@ internal sealed class SessionWindowView : Window
     /// <param name="prompt">The text of the message.</param>
     /// <param name="steps">How far up the menu's list the message sits.</param>
     /// <param name="mode">What to restore.</param>
-    /// <returns>What became of the rewind; nothing is typed while the session asks for an approval.</returns>
+    /// <returns>What became of the rewind.</returns>
     public Task<RewindOutcome> RewindAsync(TabId tabId, string prompt, int steps, RewindMode mode)
     {
-        if (!_terminals.TryGetValue(tabId, out TabTerminal? terminal))
-        {
-            return Task.FromResult(RewindOutcome.NoSuchTab);
-        }
-        return _attention.AsksApproval(tabId) ? Task.FromResult(RewindOutcome.AwaitingApproval) : terminal.RewindAsync(prompt, steps, mode);
+        return _terminals.TryGetValue(tabId, out TabTerminal? terminal) ? terminal.RewindAsync(prompt, steps, mode) : Task.FromResult(RewindOutcome.NoSuchTab);
     }
 
     /// <summary>Redraws the tab strip and shows the selected terminal, starting its session if needed.</summary>

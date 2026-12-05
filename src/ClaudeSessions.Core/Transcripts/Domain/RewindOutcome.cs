@@ -15,7 +15,7 @@ public enum RewindOutcome
     /// <summary>The tab's session is not running: asleep, ended, or never shown since the start.</summary>
     NotRunning,
 
-    /// <summary>The session waits for an approval, which the keys of the rewind would answer; nothing was typed.</summary>
+    /// <summary>Claude Code shows a dialog whose answer the hook waits for, which the keys of the rewind would answer; nothing was typed.</summary>
     AwaitingApproval,
 
     /// <summary>The <c>/rewind</c> menu did not show up, or not as expected; it was closed.</summary>

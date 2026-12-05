@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
 using Avalonia;
 using ClaudeSessions.Adapters;
@@ -13,8 +12,9 @@ namespace ClaudeSessions.Conversations.Desktop;
 
 /// <summary>
 /// Conversations on a computer. On Windows it reads the files of ClaudeSessions and sends through its pipe, as the
-/// WPF app does. <c>--bridge &lt;host&gt; &lt;port&gt; &lt;folder&gt;</c> goes through the bridge instead, with the
-/// certificates of a folder, as a phone does. Elsewhere, such as in WSL for development, it reads the WSL files
+/// WPF app does. With <c>bridge.json</c> and the certificates next to the program, or in the folder that
+/// <c>--bridge &lt;folder&gt;</c> names, it goes through the bridge instead, as a phone does, the house's public
+/// address read from ipTracker when away. Elsewhere, such as in WSL for development, it reads the WSL files
 /// and the workspace of the Windows user, and its commands do not reach ClaudeSessions.
 /// </summary>
 internal static class Program
@@ -39,9 +39,15 @@ internal static class Program
     private static Func<Task<ConversationServices>> ConnectionOf(string[] args)
     {
         int bridge = Array.IndexOf(args, "--bridge");
-        if (bridge >= 0 && args.Length > bridge + 3)
+        string? folder = bridge >= 0 && args.Length > bridge + 1 ? args[bridge + 1]
+            : BridgeSetup.IsIn(AppContext.BaseDirectory) ? AppContext.BaseDirectory
+            : null;
+        if (folder is not null)
         {
-            return () => BridgeAsync(args[bridge + 1], int.Parse(args[bridge + 2], System.Globalization.CultureInfo.InvariantCulture), args[bridge + 3]);
+            // The Firebase account and the transcripts read stay with this Windows user, outside the copied folder.
+            string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ConversationsAvalonia");
+            Directory.CreateDirectory(data);
+            return () => BridgeSetup.ConnectAsync(folder, Path.Combine(data, "firebase-refresh-token"), Path.Combine(data, "transcripts"), GoogleSignIn.IdTokenAsync);
         }
         BridgeRoots roots = LocalRoots();
         return () => Task.FromResult(ConversationServices.Local(roots, new SessionCommandPipe()));
@@ -56,15 +62,6 @@ internal static class Program
         }
         AppSettings settings = AppSettingsFile.Load(AppPaths.SettingsFile, WslDefaultDistribution.Read());
         return new BridgeRoots(settings.ProjectsDirectory, settings.StatusLinesDirectory, AppPaths.SessionRecordsFolder, AppPaths.WorkspaceFile, AppPaths.TabStatesFile);
-    }
-
-    private static async Task<ConversationServices> BridgeAsync(string host, int port, string folder)
-    {
-        X509Certificate2 device = X509CertificateLoader.LoadPkcs12FromFile(Path.Combine(folder, BridgeCertificates.DeviceFile), null);
-        X509Certificate2 authority = X509CertificateLoader.LoadCertificateFromFile(Path.Combine(folder, BridgeCertificates.AuthorityFile));
-        BridgeConnection connection = new(host, port, device, authority);
-        BridgeRoots roots = await connection.HelloAsync().ConfigureAwait(false);
-        return ConversationServices.Remote(connection, roots);
     }
 
     // The WSL files of the sessions, and the workspace that ClaudeSessions keeps for the Windows user.

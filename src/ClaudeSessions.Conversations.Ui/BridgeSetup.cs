@@ -7,32 +7,40 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ClaudeSessions.Adapters.Bridge;
-using ClaudeSessions.Conversations.Ui;
 
-namespace ClaudeSessions.Conversations.Mobile;
+namespace ClaudeSessions.Conversations.Ui;
 
 /// <summary>
-/// How the phone reaches the bridge, from the files copied in the app's folder: <c>bridge.json</c>, the addresses
-/// of the computer to try in order (on the home Wi-Fi first) and the port, then the authority and the phone's
-/// certificate made by ClaudeSessions. When no address answers and <c>bridge.json</c> names where ipTracker keeps
-/// the house's public address, the phone signs in with Google, reads that address and tries it last.
+/// How a device away from the computer reaches the bridge, the same on a phone and on a laptop, from the files
+/// copied in a folder: <c>bridge.json</c>, the addresses of the computer to try in order (on the home network
+/// first) and the port, then the authority and the device's certificate made by ClaudeSessions. When no address
+/// answers and <c>bridge.json</c> names where ipTracker keeps the house's public address, the device signs in with
+/// Google the first time, reads that address and tries it last. Only the Google sign-in differs by platform.
 /// </summary>
-internal static class BridgeSetup
+public static class BridgeSetup
 {
-    private const string SettingsFile = "bridge.json";
-    private const string RefreshTokenFile = "firebase-refresh-token";
+    /// <summary>The settings file, in the folder of the certificates.</summary>
+    public const string SettingsFile = "bridge.json";
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
 
+    /// <summary>Tells whether a folder holds the settings of the bridge.</summary>
+    /// <param name="folder">The folder.</param>
+    /// <returns>True when <c>bridge.json</c> is there.</returns>
+    public static bool IsIn(string folder)
+    {
+        return File.Exists(Path.Combine(folder, SettingsFile));
+    }
+
     /// <summary>Connects to the first address of the computer that answers.</summary>
-    /// <param name="folder">The app's folder, holding the settings and the certificates.</param>
-    /// <param name="privateFolder">The app's private folder, where the Firebase account is kept.</param>
-    /// <param name="cacheFolder">The app's cache folder, where what was read of the transcripts is kept.</param>
+    /// <param name="folder">The folder holding the settings and the certificates.</param>
+    /// <param name="accountFile">The private file keeping the Firebase account between two runs.</param>
+    /// <param name="snapshots">The folder keeping what was read of the transcripts.</param>
+    /// <param name="googleIdToken">Signs the user in with Google, for the clients the settings name, and gives the identity token.</param>
     /// <returns>The services, through the bridge.</returns>
     /// <exception cref="IOException">No address answered, or a file is missing.</exception>
-    public static async Task<ConversationServices> ConnectAsync(string folder, string privateFolder, string cacheFolder)
+    public static async Task<ConversationServices> ConnectAsync(string folder, string accountFile, string snapshots, Func<HomeAddressSettings, Task<string>> googleIdToken)
     {
-        string snapshots = Path.Combine(cacheFolder, "transcripts");
         string settingsPath = Path.Combine(folder, SettingsFile);
         if (!File.Exists(settingsPath))
         {
@@ -52,7 +60,7 @@ internal static class BridgeSetup
         }
         if (settings.HomeAddress is HomeAddressSettings home)
         {
-            string? address = await HouseAddressAsync(home, privateFolder, failures).ConfigureAwait(false);
+            string? address = await HouseAddressAsync(home, accountFile, googleIdToken, failures).ConfigureAwait(false);
             if (address is not null && !settings.Hosts.Contains(address)
                 && await TryAsync(address, settings.Port, device, authority, snapshots, failures).ConfigureAwait(false) is ConversationServices services)
             {
@@ -79,17 +87,15 @@ internal static class BridgeSetup
     }
 
     // The house's public address from ipTracker's collection, signing in with Google the first time.
-    private static async Task<string?> HouseAddressAsync(HomeAddressSettings home, string privateFolder, List<string> failures)
+    private static async Task<string?> HouseAddressAsync(HomeAddressSettings home, string accountFile, Func<HomeAddressSettings, Task<string>> googleIdToken, List<string> failures)
     {
         try
         {
-            FirebaseAccount account = new(Http, home.ApiKey, Path.Combine(privateFolder, RefreshTokenFile));
+            FirebaseAccount account = new(Http, home.ApiKey, accountFile);
             string? idToken = await account.IdTokenAsync().ConfigureAwait(false);
             if (idToken is null)
             {
-                Android.App.Activity activity = MainActivity.Current ?? throw new IOException("L'app n'est pas affichée.");
-                string googleIdToken = await GoogleSignIn.IdTokenAsync(activity, home.WebClientId).ConfigureAwait(false);
-                await account.SignInWithGoogleAsync(googleIdToken).ConfigureAwait(false);
+                await account.SignInWithGoogleAsync(await googleIdToken(home).ConfigureAwait(false)).ConfigureAwait(false);
                 idToken = await account.IdTokenAsync().ConfigureAwait(false) ?? throw new IOException("Firebase n'a pas gardé le compte.");
             }
             string? address = await HomeAddress.LatestAsync(Http, home.Project, home.Collection, idToken).ConfigureAwait(false);

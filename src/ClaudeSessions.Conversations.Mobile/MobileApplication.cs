@@ -1,8 +1,11 @@
 using System;
+using System.IO;
+using System.Threading.Tasks;
 using Android.App;
 using Android.Runtime;
 using Avalonia;
 using Avalonia.Android;
+using ClaudeSessions.Adapters.Bridge;
 using ClaudeSessions.Conversations.Ui;
 
 namespace ClaudeSessions.Conversations.Mobile;
@@ -23,9 +26,16 @@ public sealed class MobileApplication : AvaloniaAndroidApplication<Conversations
     protected override AppBuilder CustomizeAppBuilder(AppBuilder builder)
     {
         string folder = GetExternalFilesDir(null)?.AbsolutePath ?? FilesDir!.AbsolutePath;
-        string privateFolder = FilesDir!.AbsolutePath;
-        string cacheFolder = CacheDir!.AbsolutePath;
-        ConversationsApplication.Connect = () => BridgeSetup.ConnectAsync(folder, privateFolder, cacheFolder);
+        string accountFile = Path.Combine(FilesDir!.AbsolutePath, "firebase-refresh-token");
+        string snapshots = Path.Combine(CacheDir!.AbsolutePath, "transcripts");
+        ConversationsApplication.Connect = () => BridgeSetup.ConnectAsync(folder, accountFile, snapshots, SignInAsync);
         return base.CustomizeAppBuilder(builder);
+    }
+
+    // Google's sign-in through Credential Manager, over the activity shown.
+    private static Task<string> SignInAsync(HomeAddressSettings home)
+    {
+        Activity activity = MainActivity.Current ?? throw new IOException("L'app n'est pas affichée.");
+        return GoogleSignIn.IdTokenAsync(activity, home.WebClientId);
     }
 }

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Avalonia;
 using Avalonia.Controls;
@@ -78,7 +79,13 @@ internal static class Palette
     /// <param name="resources">The application's resources.</param>
     public static void AddTo(IResourceDictionary resources)
     {
-        resources.ThemeDictionaries[ThemeVariant.Dark] = DictionaryOf(Dark);
+        // On a phone's OLED screen, true black turns the pixels off; cards and bubbles stay a shade lighter.
+        Dictionary<string, uint> dark = new(Dark);
+        if (OperatingSystem.IsAndroid())
+        {
+            dark[Background] = 0xFF000000;
+        }
+        resources.ThemeDictionaries[ThemeVariant.Dark] = DictionaryOf(dark);
         resources.ThemeDictionaries[ThemeVariant.Light] = DictionaryOf(Light);
     }
 

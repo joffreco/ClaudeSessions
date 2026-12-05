@@ -18,8 +18,10 @@ namespace ClaudeSessions.Adapters.Bridge;
 /// <param name="Project">The Firebase project, such as <c>myiptracker-455319</c>.</param>
 /// <param name="Collection">The collection whose most recent document holds the address, in its field <c>Ip</c>.</param>
 /// <param name="ApiKey">The project's web API key, public by design.</param>
-/// <param name="WebClientId">The OAuth web client of the project, for which Google signs the user's identity.</param>
-public sealed record HomeAddressSettings(string Project, string Collection, string ApiKey, string WebClientId);
+/// <param name="WebClientId">The OAuth web client of the project, for which Google signs the user's identity on a phone.</param>
+/// <param name="DesktopClientId">The OAuth desktop client of the project, for the sign-in in a computer's browser.</param>
+/// <param name="DesktopClientSecret">Its secret, which an installed app cannot keep and Google does not treat as one.</param>
+public sealed record HomeAddressSettings(string Project, string Collection, string ApiKey, string WebClientId, string? DesktopClientId = null, string? DesktopClientSecret = null);
 
 /// <summary>
 /// A Firebase account signed in with Google, kept as its refresh token in a private file, from which a fresh

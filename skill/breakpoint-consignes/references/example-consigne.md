@@ -1,81 +1,26 @@
-# Example consigne (COM-682, comunikator, 2026-11-04)
+# Example consigne (COM-611, comunik-reporter, 2026-12-04)
 
-Body of `bp-01-ouvrir-conversation`, as deposited with `consigne put --title "01 Ouvrir une conversation (COM-682)" --id bp-01-ouvrir-conversation`. The staging step predates the `path:startLine` rule: new consignes give one block per hunk with `path:startLine`.
+Body of `bp-02-queues`, as deposited with `consigne put --title "bp-02 queues once" --id bp-02-queues`. The traces it names (`[BP-02] …`) and the forcing line (`[BP-02] forced alive`) were added to the working tree only, after the clean change-set was staged, and removed at the close with `git checkout --`.
 
 ````markdown
-Cliquer sur une conversation de la liste du Chat (comunikator, COM-682). Le clic émet le socket `FETCH_MESSAGE` et appelle `GET /chat/conversation/actions/:cc_id` ; les deux passent par `ConversationGate` et `ConversationScope`.
 
-- [ ] « Debug (ts-node + SWC) » doit avoir été lancé après le dernier changement de code ; sinon, l'arrêter et le relancer.
-- [ ] Mettre les breakpoints :
-  - `admitForSocket` de `FETCH_MESSAGE`
-    ```text
-    src/sockets/Messages.ts:207
-    ```
-  - `admit` de `GET /conversation/actions/:cc_id`
-    ```text
-    src/routes/ChatApis/Conversation.ts:667
-    ```
-  - `guard`
-    ```text
-    src/modules/chat/scope/ConversationGate.ts:65
-    ```
-  - `resolve`
-    ```text
-    src/modules/chat/scope/ConversationScope.ts:40
-    ```
-  - `resolveForActor`
-    ```text
-    src/modules/chat/scope/ConversationScope.ts:62
-    ```
-  - `parse`
-    ```text
-    src/utils/PositiveId.ts:14
-    ```
-  - `updateReadbyConvid`
-    ```text
-    src/modules/chat/Messages.ts:113
-    ```
-  - constructeur de `ConversationOutOfScope` (pour les refus)
-    ```text
-    src/modules/chat/errors/ConversationOutOfScope.ts:10
-    ```
-- [ ] Cliquer sur une conversation non lue. Le debugger passe deux fois par `guard` (`FETCH_MESSAGE`, puis la route) ; `resolve` reçoit ton `domain_id` et le `cc_id` ; `resolveForActor` admet la conversation (admin : tout ; autre rôle : assignée, `created` ou `unblocked`). `updateReadbyConvid` marque les messages lus.
-- [ ] Refus : au breakpoint de `Messages.ts:207`, taper `obj.cc_id = 999999999` dans la Debug Console, puis continuer. `ConversationOutOfScope` est lancée (`src/modules/chat/errors/ConversationOutOfScope.ts:10`), `guard` écrit un `Logger.warn` et renvoie `null`, et `FETCH_MESSAGE` répond `failedcallback`.
-- [ ] Refus HTTP : recliquer, et au breakpoint de `Conversation.ts:667` taper `cc_id = '999999999'`. La route répond 404 `chat:error.conversation.notfound`.
-- [ ] Cocher cette étape : Claude vérifie dans la capture SQL la lecture bornée au domaine et l'update des messages lus. <!-- callback -->
-- [ ] Après le feu vert de Claude, stager. Pour stager un bloc : ouvrir le diff du fichier dans VS Code, sélectionner les lignes du bloc, clic droit, « Stage Selected Ranges ». Pour un fichier entier : « + » dans la liste des changements.
-  - Blocs :
-    - `FETCH_MESSAGE` (198-273)
-      ```text
-      src/sockets/Messages.ts
-      ```
-    - `GET /conversation/actions/:cc_id` (657-696)
-      ```text
-      src/routes/ChatApis/Conversation.ts
-      ```
-  - Fichiers entiers :
-    - Messages.ts
-      ```text
-      src/modules/chat/Messages.ts
-      ```
-    - ConversationScope.ts
-      ```text
-      src/modules/chat/scope/ConversationScope.ts
-      ```
-    - ConversationOutOfScope.ts
-      ```text
-      src/modules/chat/errors/ConversationOutOfScope.ts
-      ```
-    - ConversationScopePort.ts
-      ```text
-      src/modules/chat/interface/ConversationScopePort.ts
-      ```
-    - ConversationActorDto.ts
-      ```text
-      src/modules/chat/dto/ConversationActorDto.ts
-      ```
-    - ScopedConversationDto.ts
-      ```text
-      src/modules/chat/dto/ScopedConversationDto.ts
-      ```
+Une passe `queues --once` du widget feed réécrit le document de chaque file surveillée par la seule voie qui reste (le post-hook du consumer est retiré) : `SET` puis `PUBLISH` d'une clé (comunik-reporter, branche `hotfix/COM-611-single-widget-writer`, COM-611). Pas de breakpoint : des traces `[BP-02]` temporaires prouvent le passage, et Claude les lit avec le `MONITOR` du Redis local des widgets.
+
+À lancer moins de 20 min après bp-01 : la liste des files surveillées que la passe d'horaire publie expire après 20 min. La dernière trame locale de la file 6298 date du 1er décembre ; une ligne temporaire (`[BP-02] forced alive`) fait juger le flux vivant, sinon rien ne s'écrit.
+
+## Geste
+
+- [ ] Lancer la configuration de débogage (elle s'arrête seule après une passe) :
+  ```text
+  Widgetfeed: queues once
+  ```
+
+## Ce que Claude vérifie
+
+- le wiring construit le publisher sans l'ensemble des files surveillées : trace `[BP-02] publisher built from membership and store only` (`widgetfeed_wiring.py:261`) ;
+- le refresh publie la file : trace `[BP-02] refresh published f3dc5e0f-d7f4-433b-a017-435868433f81|6298` (`queue_refresh.py:110`) ;
+- le publisher écrit sans `frame_at`, `as_of` à l'heure de la passe : trace `[BP-02] publish … as_of <maintenant>` (`queue_frame_publisher.py:35`) ;
+- le store écrit une seule clé : trace `[BP-01..03] _write SET+PUBLISH widgets:queue:f3dc5e0f-d7f4-433b-a017-435868433f81:6298`, et dans `MONITOR` le `SET` puis le `PUBLISH` de cette clé, sans `EVALSHA` ni clé annexe.
+
+- [ ] Cocher cette étape : Claude lit les traces `[BP-02]` et le `MONITOR`. <!-- callback -->
 ````

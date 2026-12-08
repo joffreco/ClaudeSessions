@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Windows;
 using ClaudeSessions.Adapters;
 using ClaudeSessions.Adapters.Consignes;
@@ -26,7 +25,7 @@ internal sealed class App : Application
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args.Contains(InstallCheck.Argument))
+        if (LaunchCheck.IsRequested(args))
         {
             return InstallCheck.Run();
         }

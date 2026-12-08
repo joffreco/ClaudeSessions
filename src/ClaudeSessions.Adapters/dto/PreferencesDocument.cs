@@ -11,4 +11,7 @@ public sealed record PreferencesDocument
 
     /// <summary>Hours of inactivity before a tab is put to sleep, or null when tabs never sleep.</summary>
     public int? SuspendAfterHours { get; init; }
+
+    /// <summary>False when outdated tabs are kept awake; null (the default) when they are put to sleep.</summary>
+    public bool? SleepOutdatedTabs { get; init; }
 }

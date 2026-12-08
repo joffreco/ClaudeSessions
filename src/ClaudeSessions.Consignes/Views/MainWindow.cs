@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using ClaudeSessions.Adapters.Consignes.Markdown;
 using ClaudeSessions.Core.Consignes.Domain;
 using ClaudeSessions.Consignes.Hosting;
@@ -33,6 +34,7 @@ internal sealed class MainWindow : Window, IBoardView
     private ConsigneKey? _selected;
     private DateTimeOffset _shownUpdate;
     private bool _rebuilding;
+    private FlowDocumentScrollViewer? _viewer;
 
     /// <summary>Creates the window.</summary>
     /// <param name="controller">What reads the consignes and keeps the reading state.</param>
@@ -216,7 +218,9 @@ internal sealed class MainWindow : Window, IBoardView
         _rebuilding = false;
         if (node.Tag is Consigne current && current.Updated != _shownUpdate)
         {
+            double offset = ShownOffset();
             ShowConsigne(current, groups.First(group => group.Folder == current.Key.Folder));
+            ScrollTo(offset);
         }
     }
 
@@ -254,13 +258,18 @@ internal sealed class MainWindow : Window, IBoardView
         DockPanel.SetDock(header, Dock.Top);
         panel.Children.Add(header);
         MarkdownDocument document = MarkdownReader.Read(consigne.Body);
+        FoldableDocument drawn = MarkdownDocumentBuilder.BuildFoldable(document, new ShownConsigneActions(_controller, consigne.Key, this));
         FlowDocumentScrollViewer viewer = new()
         {
-            Document = MarkdownDocumentBuilder.Build(document, new ShownConsigneActions(_controller, consigne.Key, this)),
+            Document = drawn.Flow,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             IsToolBarVisible = false,
         };
-        panel.Children.Add(viewer);
+        Grid body = new();
+        body.Children.Add(viewer);
+        body.Children.Add(new StickyHeadings(viewer, drawn.Sections).Bar);
+        panel.Children.Add(body);
+        _viewer = viewer;
         _detail.Content = panel;
         _controller.Open(consigne);
     }
@@ -298,8 +307,23 @@ internal sealed class MainWindow : Window, IBoardView
         }
     }
 
+    private double ShownOffset()
+    {
+        return _viewer is null ? 0 : VisualTree.ScrollerOf(_viewer)?.VerticalOffset ?? 0;
+    }
+
+    private void ScrollTo(double offset)
+    {
+        if (_viewer is not FlowDocumentScrollViewer viewer || offset <= 0)
+        {
+            return;
+        }
+        Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () => VisualTree.ScrollerOf(viewer)?.ScrollToVerticalOffset(offset));
+    }
+
     private void ShowEmpty(string text)
     {
+        _viewer = null;
         TextBlock message = new() { Text = text, Margin = new Thickness(32), TextWrapping = TextWrapping.Wrap };
         message.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
         _detail.Content = message;

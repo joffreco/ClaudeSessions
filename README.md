@@ -29,6 +29,7 @@ A third executable, `Conversations.exe` (trial), shows the conversation of each 
 | Session fails (exit code other than 0) | Keeps the tab with a banner: **Reprendre**, **Nouvelle session ici**, **Fermer**. |
 | `/clear`, `/resume`, fork in a tab | Followed: the tab resumes the new session next time. |
 | Tab idle for the chosen delay (**☰ → Veille des onglets inactifs**) | The tab sleeps: its session is stopped to free its memory, and the tab shows « Session en veille » with a **Réveiller** button. Showing the tab, or **Réveiller**, resumes the session. See [Idle tabs sleep](#idle-tabs-sleep). |
+| Tab on an older Claude Code than the installed one (**☰ → Veille des onglets d'une ancienne version**, on by default) | The tab sleeps once per installed version, so that it resumes on the new one. See [Tabs on an older Claude Code](#tabs-on-an-older-claude-code). |
 | A session finishes working while you do not watch it | Its tab turns green until you show it; when its window is not active, the window's taskbar button also gets a green dot until you click any window of the app. |
 | A session asks for an approval while you do not watch it | Its tab turns orange until you show it; when its window is not active, the taskbar button gets an orange dot at once, until you click any window of the app. |
 
@@ -48,6 +49,14 @@ The app learns about `/clear`, `/resume` and forks from the `SessionStart` hook 
 
 A tab whose probe fails is left awake. A sleeping tab keeps its place and its session id; waking it resumes the session.
 
+**☰ → Mettre l'onglet en veille** puts the shown tab to sleep at once, with the note « mise en veille à la demande ». The entry is greyed out while the session works (spinner in the title) or has not started; the delay, the probe and the draft check do not apply, so a prompt you typed and did not send is lost.
+
+**Clic droit** on a tab header offers **Mettre en veille**, or **Réveiller** when it sleeps (the session starts without the tab being shown), and **Mettre en veille les autres onglets** for the others of the window. `Ctrl+Shift+S` does the same for the shown tab, toggling it. As with the ☰ entry, a tab goes to sleep only while its session waits for you.
+
+### Tabs on an older Claude Code
+
+Claude Code updates do not reach a session already running. A tab is put to sleep once per installed version when all of these hold: its session runs a Claude Code older than the installed one (`running=` and `installed=` in the output of `wsl/claude-sessions-activity`), the tab is hidden and was not looked at or typed in lately, its session waits for you (✳) with no child process, its transcript was quiet for 2 minutes, no prompt is typed and unsent, and no question is pending. Showing the tab then resumes the session on the new version. **☰ → Veille des onglets d'une ancienne version** turns this off; the choice is kept as `sleepOutdatedTabs` in `preferences.json` (on when missing).
+
 ## Keyboard Shortcuts
 
 | Keys | Action |
@@ -59,7 +68,8 @@ A tab whose probe fails is left awake. A sleeping tab keeps its place and its se
 | `Ctrl+Shift+N` | New window |
 | `Ctrl+Shift+P` | Jump to a tab of any window: type to filter on the title or the folder, `↑` `↓` to move, `Enter` to go, `Esc` to cancel; tabs asking for an approval come first, then finished sessions |
 | Drag a tab | Move it within its window; the new order is saved at once |
-| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab; its session starts, if it sleeps or never started, once the tab stayed selected for 400 ms |
+| `Ctrl+Shift+S` | Put the shown tab to sleep, or wake it when it sleeps |
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy the selection / paste |
 | `Ctrl+=` / `Ctrl+-` or `Ctrl`+wheel | Zoom in / out, one point at a time, in every window; the size is kept at the next start |
 | `Ctrl+0` | Back to the `fontSize` of `settings.json` |
@@ -84,6 +94,7 @@ The app follows the Windows app mode (light or dark) live: the tab strip and win
 | Code block | Rendered with a **Copier** button that puts the block on the clipboard. |
 | Task (`- [ ] …`) | Rendered as a box; ticks are kept per consigne in `consignes-state.json`. A box already `[x]` in the file shows ticked. |
 | Task marked `<!-- callback -->` | Shows a 🔔; ticking it tells the session (see below). |
+| Heading (`#`, `##`, …) | Starts with a chevron that folds or unfolds its section, down to the next heading of the same level or higher. A section whose steps are all ticked shows a ✓ and folds by itself; a heading ending with `<!-- folded -->` is folded from the start. A chevron click is kept in `consignes-state.json`, per heading text, and wins over both. While a section's body is on screen and its heading has scrolled past the top, the heading stays pinned at the top of the pane, one line per level, with its chevron (folding from there brings the heading back into view); a click on the pinned text scrolls back to the heading. |
 | `<!-- result: <name> -->` on its own line | A box to paste a result in, such as the rows of a SQL query, and a « Envoyer à la session » button (see below). The text sent stays in the box. |
 | **Archiver** | Moves the consigne to the `archive/` folder of its session, with its event files. |
 | **☰ → Ouvrir le dossier des consignes** | Opens `~/.claude/consignes` in Explorer. |
@@ -187,7 +198,7 @@ src/ClaudeSessions.Core/Transcripts/             conversation model and tab list
 src/ClaudeSessions.Adapters/Transcripts/         transcript driver, read-only workspace reader, prompt pipe
 wsl/claude-sessions-tab                          launcher run in WSL for each tab
 wsl/consigne                                     the command a session runs to deposit a consigne
-wsl/claude-sessions-activity                     probe run through wsl.exe before a tab is put to sleep
+wsl/claude-sessions-activity                     probe run through wsl.exe before a tab is put to sleep; prints the session's activity and the running and installed Claude Code versions
 wsl/tests/consigne-test.sh                       tests of wsl/consigne
 skill/consignes/SKILL.md                         Claude skill that tells sessions to deposit
 skill/breakpoint-consignes/                      Claude skill that drives a hand-test suite at a breakpoint
@@ -196,7 +207,7 @@ icon/make_conversations_icon.py                  draws the Conversations icon
 %LOCALAPPDATA%\Programs\ClaudeSessions\          installed apps (ClaudeSessions.exe, Consignes.exe and Conversations.exe)
 %LOCALAPPDATA%\ClaudeSessions\workspace.json     windows, tabs and closed tabs; window bounds carry a `unit` (`DevicePixels`; absent means the older device-independent pixels)
 %LOCALAPPDATA%\ClaudeSessions\settings.json      settings
-%LOCALAPPDATA%\ClaudeSessions\preferences.json   zoom, lines per wheel notch and sleep delay, absent when none is set
+%LOCALAPPDATA%\ClaudeSessions\preferences.json   zoom, lines per wheel notch, sleep delay and sleep of outdated tabs, absent when none is set
 %LOCALAPPDATA%\ClaudeSessions\session-tabs\      session of each tab and approval signals, written by the hook
 %LOCALAPPDATA%\ClaudeSessions\consignes-state.json   what was read and ticked in Consignes
 ~/.claude/consignes/<key>/<id>.md                a consigne
@@ -257,7 +268,7 @@ dotnet format ClaudeSessions.slnx --verify-no-changes
    powershell -ExecutionPolicy Bypass -File \\wsl.localhost\Debian\home\joff\Sources\ClaudeSessions\install.ps1
    ```
 
-   It copies `publish/` to `%LOCALAPPDATA%\Programs\ClaudeSessions`, checks that Windows lets every assembly load (`Consignes.exe --check-install`; Smart App Control blocks some unsigned builds), and creates a `Claude Sessions` and a `Consignes` shortcut in the Start menu and in `shell:startup`, and a `Conversations` shortcut in the Start menu only. `-NoStartup` skips the startup shortcuts; `-Source <folder>` installs from another folder; `-Restart` starts the app at the end, and Consignes and Conversations too when they were running. A running Consignes or Conversations is closed first; quit ClaudeSessions before reinstalling. The previous version is kept in `ClaudeSessions.previous` and put back if the copy fails or Windows refuses an assembly.
+   It copies `publish/` to `%LOCALAPPDATA%\Programs\ClaudeSessions`, checks that Windows lets every executable start and every assembly load (`--check-install` on each of the three; Smart App Control blocks some unsigned builds, and a rebuild of the same code does not change the file hashes), and creates a `Claude Sessions` and a `Consignes` shortcut in the Start menu and in `shell:startup`, and a `Conversations` shortcut in the Start menu only. `-NoStartup` skips the startup shortcuts; `-Source <folder>` installs from another folder; `-Restart` starts the app at the end, and Consignes and Conversations too when they were running. A running Consignes or Conversations is closed first; quit ClaudeSessions before reinstalling. The previous version is kept in `ClaudeSessions.previous` and put back if the copy fails or Windows refuses an executable or an assembly.
 
 ### Updating from the menu
 
@@ -298,7 +309,7 @@ Environment variables of `consigne`:
 | `CLAUDE_SESSION_TABS` | `~/.claude/session-tabs` | Records of each tab, for the `session_id` |
 | `CONSIGNES_WORKSPACE` | `workspace.json`, found through `%LOCALAPPDATA%` | Source of the tab title |
 
-The **☰** menu sets **Lignes par cran de molette**: 1, 3, 5 or 10 lines per wheel notch in every window, or the Windows setting. The choice is kept, with the zoom, in `preferences.json`; it sets how far the wheel scrolls the terminal history. **Veille des onglets inactifs** is kept there too, as `suspendAfterHours`. As in Windows Terminal, the wheel scrolls the window under the mouse, even an inactive one, without a click first.
+The **☰** menu sets **Lignes par cran de molette**: 1, 3, 5 or 10 lines per wheel notch in every window, or the Windows setting. The choice is kept, with the zoom, in `preferences.json`; it sets how far the wheel scrolls the terminal history. **Veille des onglets inactifs** is kept there too, as `suspendAfterHours`, and **Veille des onglets d'une ancienne version** as `sleepOutdatedTabs`. As in Windows Terminal, the wheel scrolls the window under the mouse, even an inactive one, without a click first.
 
 ## Confirm It Works
 

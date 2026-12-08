@@ -13,7 +13,8 @@ namespace ClaudeSessions.Adapters.Consignes.Markdown;
 /// Reads a consigne's Markdown with Markdig into the blocks the window draws. Only what a session writes is
 /// kept apart: headings, paragraphs, lists and tasks, code, quotations, rules; anything else (a table, raw
 /// HTML) is shown as its source text in a code block, so nothing is lost. The <c>&lt;!-- callback --&gt;</c>
-/// mark is never shown: on a task, it asks that ticking the task wakes the session. A
+/// mark is never shown: on a task, it asks that ticking the task wakes the session. The
+/// <c>&lt;!-- folded --&gt;</c> mark is never shown either: on a heading, it asks that its section be shown folded. A
 /// <c>&lt;!-- result: &lt;name&gt; --&gt;</c> line becomes a field where the user pastes a result for the session.
 /// </summary>
 public sealed partial class MarkdownReader
@@ -56,7 +57,7 @@ public sealed partial class MarkdownReader
     {
         return block switch
         {
-            Md.HeadingBlock heading => new HeadingBlock(heading.Level, InlinesOf(heading.Inline)),
+            Md.HeadingBlock heading => HeadingOf(heading),
             Md.ParagraphBlock paragraph => new ParagraphBlock(InlinesOf(paragraph.Inline)),
             Md.FencedCodeBlock fenced => new CodeBlock(fenced.Info ?? "", fenced.Lines.ToString()),
             Md.CodeBlock code => new CodeBlock("", code.Lines.ToString()),
@@ -68,6 +69,12 @@ public sealed partial class MarkdownReader
             Md.BlankLineBlock => null,
             _ => new CodeBlock("", SourceOf(block)),
         };
+    }
+
+    private static HeadingBlock HeadingOf(Md.HeadingBlock heading)
+    {
+        bool folded = heading.Inline is { } inline && inline.FindDescendants<MdInlines.HtmlInline>().Any(html => FoldedMark().IsMatch(html.Tag));
+        return new HeadingBlock(heading.Level, InlinesOf(heading.Inline), folded, PlainTextOf(heading.Inline));
     }
 
     private ListBlock ListOf(Md.ListBlock list)
@@ -105,6 +112,11 @@ public sealed partial class MarkdownReader
         return CallbackMark().IsMatch(html.Tag);
     }
 
+    private static bool IsHiddenMark(MdInlines.HtmlInline html)
+    {
+        return IsCallbackMark(html) || FoldedMark().IsMatch(html.Tag);
+    }
+
     private ResultFieldBlock ResultFieldOf(Match mark)
     {
         _results++;
@@ -114,6 +126,9 @@ public sealed partial class MarkdownReader
 
     [GeneratedRegex(@"^<!--\s*callback\s*-->$")]
     private static partial Regex CallbackMark();
+
+    [GeneratedRegex(@"^<!--\s*folded\s*-->$")]
+    private static partial Regex FoldedMark();
 
     [GeneratedRegex(@"^<!--\s*result(?:\s*:\s*(?<name>[a-z0-9][a-z0-9-]{0,63}))?\s*-->$")]
     private static partial Regex ResultMark();
@@ -157,7 +172,7 @@ public sealed partial class MarkdownReader
             case MdInlines.HtmlEntityInline entity:
                 inlines.Add(new MarkdownInline(entity.Transcoded.ToString(), style, url));
                 return;
-            case MdInlines.HtmlInline html when IsCallbackMark(html):
+            case MdInlines.HtmlInline html when IsHiddenMark(html):
                 return;
             case MdInlines.HtmlInline html:
                 inlines.Add(new MarkdownInline(html.Tag, style | InlineStyle.Code, url));

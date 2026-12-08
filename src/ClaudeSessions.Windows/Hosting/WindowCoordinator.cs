@@ -13,6 +13,7 @@ using ClaudeSessions.Core.Application;
 using ClaudeSessions.Core.Application.Dto;
 using ClaudeSessions.Core.Consignes.Application;
 using ClaudeSessions.Core.Domain;
+using ClaudeSessions.Core.Interfaces;
 using ClaudeSessions.Core.Transcripts.Domain;
 using ClaudeSessions.Terminal;
 using ClaudeSessions.Windows.Views;
@@ -21,20 +22,22 @@ namespace ClaudeSessions.Windows.Hosting;
 
 /// <summary>
 /// Drives the windows from the use cases: opens the views, applies what each action leads to, follows
-/// the sessions every 30 seconds, and runs the ordered shutdown.
+/// the sessions every 30 seconds, and runs the ordered shutdown. It tells the lifecycle service which
+/// tabs the user sees, and hands each change of a tab's run to the window that shows it.
 /// </summary>
-internal sealed class WindowCoordinator
+internal sealed class WindowCoordinator : ITabVisibility
 {
     private static readonly TimeSpan SynchronizationPeriod = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ReconnectRedrawDelay = TimeSpan.FromSeconds(1);
     private const int MaxSuggestedFolders = 40;
 
     private readonly WorkspaceService _service;
-    private readonly WslCommandLine _commandLine;
+    private readonly TerminalHost _host;
     private readonly AppSettings _settings;
     private readonly ZoomService _zoom;
     private readonly WheelScrollService _wheel;
     private readonly IdleSuspensionService _sleep;
+    private readonly OutdatedTabSleep _outdated;
     private readonly Dictionary<WindowId, SessionWindowView> _views = [];
     private readonly DispatcherTimer _timer;
     private bool _synchronizing;
@@ -47,20 +50,27 @@ internal sealed class WindowCoordinator
     /// <param name="zoom">Font size of the terminals.</param>
     /// <param name="wheel">Lines per wheel notch.</param>
     /// <param name="sleep">Picks the idle tabs to put to sleep.</param>
-    public WindowCoordinator(WorkspaceService service, WslCommandLine commandLine, AppSettings settings, ZoomService zoom, WheelScrollService wheel, IdleSuspensionService sleep)
+    /// <param name="outdated">Picks the tabs on an older Claude Code to put to sleep.</param>
+    public WindowCoordinator(WorkspaceService service, WslCommandLine commandLine, AppSettings settings, ZoomService zoom, WheelScrollService wheel, IdleSuspensionService sleep, OutdatedTabSleep outdated)
     {
         _service = service;
-        _commandLine = commandLine;
+        _host = new TerminalHost(commandLine);
         _settings = settings;
         _zoom = zoom;
         _wheel = wheel;
         _sleep = sleep;
+        _outdated = outdated;
+        Lifecycle = new TabLifecycleService(_host, this, service, sleep, outdated, TimeProvider.System);
+        Lifecycle.RunChanged += OnRunChanged;
         _timer = new DispatcherTimer { Interval = SynchronizationPeriod };
         _timer.Tick += async (_, _) => await SynchronizeAndSaveAsync().ConfigureAwait(true);
     }
 
     /// <summary>WSL directory of the first tab of a new window.</summary>
     public string DefaultCwd => _service.DefaultCwd;
+
+    /// <summary>Whether the session process of each tab exists, and what the sessions signal.</summary>
+    public TabLifecycleService Lifecycle { get; }
 
     /// <summary>Opens the saved windows and starts following the sessions.</summary>
     public void Start()
@@ -320,7 +330,10 @@ internal sealed class WindowCoordinator
     /// <param name="tabId">The tab.</param>
     public void OnApprovalRequested(TabId tabId)
     {
-        _views.Values.FirstOrDefault(view => view.Model.FindTab(tabId) is not null)?.ShowApprovalRequest(tabId);
+        if (ViewOf(tabId) is SessionWindowView view)
+        {
+            view.ShowApprovalRequest(Lifecycle.OnApprovalRequested(tabId, view.IsWatched(tabId)));
+        }
     }
 
     private async Task FollowRecordAsync(TabId tabId)
@@ -345,11 +358,21 @@ internal sealed class WindowCoordinator
         }
     }
 
-    /// <summary>Creates the terminal of a tab, with the configured font at the current zoom.</summary>
+    /// <summary>Creates the terminal of a tab, with the configured font at the current zoom, and follows the tab, dormant.</summary>
+    /// <param name="tabId">The tab.</param>
     /// <returns>A terminal that runs nothing yet.</returns>
-    public TabTerminal CreateTerminal()
+    public TabTerminal CreateTerminal(TabId tabId)
     {
-        return new TabTerminal(_settings.FontFamily, _zoom.Size, () => AppTheme.IsDark, ChromePalette.SelectedTab);
+        TabTerminal terminal = new(_settings.FontFamily, _zoom.Size, () => AppTheme.IsDark, ChromePalette.SelectedTab);
+        _host.Attach(tabId, terminal);
+        Lifecycle.Register(tabId);
+        return terminal;
+    }
+
+    /// <inheritdoc />
+    public TabVisibility VisibilityOf(TabId tabId)
+    {
+        return ViewOf(tabId)?.VisibilityOf(tabId) ?? TabVisibility.Hidden;
     }
 
     /// <summary>Lines scrolled per wheel notch, or null when the Windows setting applies.</summary>
@@ -370,6 +393,16 @@ internal sealed class WindowCoordinator
     public void SetHoursBeforeSleep(int? hours)
     {
         _sleep.SetHoursBeforeSleep(hours);
+    }
+
+    /// <summary>True when the quiet tabs on an older Claude Code than the installed one are put to sleep.</summary>
+    public bool OutdatedSleepEnabled => _outdated.IsEnabled;
+
+    /// <summary>Turns on or off the sleep of the tabs on an older Claude Code, in every window.</summary>
+    /// <param name="enabled">True to put them to sleep.</param>
+    public void SetOutdatedSleep(bool enabled)
+    {
+        _outdated.SetEnabled(enabled);
     }
 
     /// <summary>Zooms the terminals of every window, the closed ones included once reopened.</summary>
@@ -399,14 +432,6 @@ internal sealed class WindowCoordinator
         {
             view.RepaintTerminals();
         }
-    }
-
-    /// <summary>Builds the command line that runs the session of a tab.</summary>
-    /// <param name="tabId">The tab.</param>
-    /// <returns>The command line.</returns>
-    public string CommandLineFor(TabId tabId)
-    {
-        return _commandLine.Build(_service.LaunchRequestFor(tabId));
     }
 
     /// <summary>Windows put aside, for the menu.</summary>
@@ -448,11 +473,6 @@ internal sealed class WindowCoordinator
     public void SelectTab(SessionWindowView view, TabId tabId)
     {
         _service.SelectTab(view.Model.Id, tabId);
-        if (view.IsSleeping(tabId))
-        {
-            Relaunch(view, tabId);
-            return;
-        }
         view.Refresh();
     }
 
@@ -464,7 +484,7 @@ internal sealed class WindowCoordinator
     {
         if (_service.MoveTab(view.Model.Id, tabId, index))
         {
-            view.Refresh();
+            view.RefreshDisplay();
         }
     }
 
@@ -505,20 +525,17 @@ internal sealed class WindowCoordinator
     }
 
     /// <summary>Starts the session of a failed or sleeping tab again, resumed.</summary>
-    /// <param name="view">The window.</param>
     /// <param name="tabId">The tab.</param>
-    public void Relaunch(SessionWindowView view, TabId tabId)
+    public void Resume(TabId tabId)
     {
-        view.LaunchTab(tabId, CommandLineFor(tabId));
+        Lifecycle.Resume(tabId);
     }
 
     /// <summary>Gives a failed tab a new session in the same directory.</summary>
-    /// <param name="view">The window.</param>
     /// <param name="tabId">The tab.</param>
-    public void RenewSession(SessionWindowView view, TabId tabId)
+    public void RenewSession(TabId tabId)
     {
-        _service.RenewSession(tabId);
-        view.LaunchTab(tabId, CommandLineFor(tabId));
+        Lifecycle.Renew(tabId);
     }
 
     /// <summary>Records the title a session gave its tab.</summary>
@@ -532,7 +549,7 @@ internal sealed class WindowCoordinator
         {
             _service.UpdateTitle(tabId, parsed.Text);
         }
-        view.ShowStatus(tabId, parsed);
+        view.ShowStatus(Lifecycle.OnTitle(tabId, parsed, view.IsWatched(tabId)));
     }
 
     /// <summary>Records where a window is.</summary>
@@ -549,16 +566,20 @@ internal sealed class WindowCoordinator
     /// <param name="exitCode">Exit code of the process.</param>
     public void OnTabExited(SessionWindowView view, TabId tabId, int exitCode)
     {
-        switch (_service.OnTabExited(view.Model.Id, tabId, exitCode))
+        if (Lifecycle.OnExited(view.Model.Id, tabId, exitCode) == TabExitOutcome.TabClosed)
         {
-            case TabExitOutcome.TabClosed:
-                AfterTabRemoved(view, tabId);
-                break;
-            case TabExitOutcome.KeepWithError:
-                view.ShowFailure(tabId, exitCode);
-                break;
-            case TabExitOutcome.Ignored:
-                break;
+            AfterTabRemoved(view, tabId);
+        }
+    }
+
+    /// <summary>Stops following the tabs of a window that closes; the window already ended their processes.</summary>
+    /// <param name="view">The window.</param>
+    public void OnWindowClosed(SessionWindowView view)
+    {
+        foreach (SessionTab tab in view.Model.Tabs)
+        {
+            Lifecycle.Forget(tab.Id);
+            _host.Detach(tab.Id);
         }
     }
 
@@ -631,9 +652,9 @@ internal sealed class WindowCoordinator
         _synchronizing = true;
         try
         {
-            await _service.SynchronizeAsync(_views.Values.SelectMany(view => view.RunningTabIds).ToList()).ConfigureAwait(true);
+            await _service.SynchronizeAsync(Lifecycle.RunningTabIds).ConfigureAwait(true);
             _service.Save();
-            await PutIdleTabsToSleepAsync().ConfigureAwait(true);
+            await Lifecycle.SleepPassAsync().ConfigureAwait(true);
         }
         finally
         {
@@ -641,34 +662,25 @@ internal sealed class WindowCoordinator
         }
     }
 
-    private async Task PutIdleTabsToSleepAsync()
-    {
-        Dictionary<TabId, SessionWindowView> owners = [];
-        List<IdleCandidate> candidates = [];
-        foreach (SessionWindowView view in _views.Values)
-        {
-            foreach (IdleCandidate candidate in view.SleepCandidates())
-            {
-                owners[candidate.TabId] = view;
-                candidates.Add(candidate);
-            }
-        }
-        foreach (IdleCandidate idle in await _sleep.SelectAsync(candidates).ConfigureAwait(true))
-        {
-            if (!_service.IsShuttingDown && _views.ContainsValue(owners[idle.TabId]))
-            {
-                owners[idle.TabId].SleepIfUnchanged(idle);
-            }
-        }
-    }
-
     private void AfterTabRemoved(SessionWindowView view, TabId tabId)
     {
+        Lifecycle.Forget(tabId);
+        _host.Detach(tabId);
         view.DropTab(tabId);
         if (view.Model.Tabs.Count == 0)
         {
             _ = CloseWindowAsync(view);
         }
+    }
+
+    private void OnRunChanged(TabId tabId)
+    {
+        ViewOf(tabId)?.ShowRun(tabId);
+    }
+
+    private SessionWindowView? ViewOf(TabId tabId)
+    {
+        return _views.Values.FirstOrDefault(view => view.Model.FindTab(tabId) is not null);
     }
 
     private void Show(SessionWindow window)

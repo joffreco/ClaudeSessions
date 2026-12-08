@@ -5,6 +5,10 @@
 #              folder, subagents and workflows included; empty when there is none>
 #   children=<live child processes of the tab's own claude (background commands, monitors, running
 #            tools); 0 when it does not run>
+#   running=<version the tab's own claude runs, from its executable under ~/.local/share/claude/versions;
+#           empty when it does not run or runs from elsewhere>
+#   installed=<version ~/.local/bin/claude points to under that same folder, the one a launch takes;
+#             empty otherwise>
 # The tab's own claude is the one whose environment holds CLAUDE_SESSIONS_TAB=<tab> and its own PID in
 # CLAUDE_SESSIONS_TAB_PID, as claude-sessions-tab sets them.
 # Usage: claude-sessions-activity <tab_uuid> <session_uuid>
@@ -24,14 +28,26 @@ if [ "${#paths[@]}" -gt 0 ]; then
   newest=$(find "${paths[@]}" -type f -printf '%T@\n' 2> /dev/null | sort -n | tail -n 1)
 fi
 
+versions="$HOME/.local/share/claude/versions/"
+
+# Prints the version named by an executable path under the versions folder, nothing otherwise.
+version_of() {
+  local path="${1% (deleted)}"
+  [[ "$path" == "$versions"* ]] && basename "$path"
+}
+
 children=0
+running=""
 for pid in $(pgrep -x claude); do
   environment=$(tr '\0' '\n' < "/proc/$pid/environ" 2> /dev/null) || continue
   if grep -qx "CLAUDE_SESSIONS_TAB=$tab" <<< "$environment" && grep -qx "CLAUDE_SESSIONS_TAB_PID=$pid" <<< "$environment"; then
     children=$(pgrep -c -P "$pid")
+    running=$(version_of "$(readlink "/proc/$pid/exe" 2> /dev/null)")
     break
   fi
 done
 
 echo "transcript=${newest%.*}"
 echo "children=${children:-0}"
+echo "running=$running"
+echo "installed=$(version_of "$(readlink -f "$HOME/.local/bin/claude" 2> /dev/null)")"

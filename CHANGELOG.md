@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Added
 
+- Tab sleep on demand: right-click on a tab header opens « Mettre en veille », « Réveiller » (starts the session without showing the tab) and « Mettre en veille les autres onglets »; `Ctrl+Maj+S` puts the shown tab to sleep or wakes it; a sleeping tab's title is greyed; ☰ « Mettre l'onglet en veille » does the same for the shown tab when its session waits for you (✳), and the tab shows « Session en veille : mise en veille à la demande » and its « Réveiller » button
+- Sleep of outdated tabs: a hidden, quiet tab (no child process, transcript quiet for 2 minutes, no unsent draft, no pending question, not waiting to be looked at) whose Claude Code is older than the installed one is put to sleep once per installed version, to resume on the new one; ☰ « Veille des onglets d'une ancienne version » turns it off (`sleepOutdatedTabs` in `preferences.json`, on when missing); `wsl/claude-sessions-activity` now prints `running=` and `installed=`, and `TurnTracker`, `TurnGuard` and `TypingFilter` tell when a prompt may hold a draft
+- Consignes sections fold with a chevron before their heading, folded by default when the heading ends with `<!-- folded -->` or every step is ticked (a check mark then follows the heading); a sticky bar keeps the headings of the section being read in sight; fold choices are remembered in the reading state; `skill/consignes` and `skill/breakpoint-consignes` explain the mark
+- `install.ps1` runs `ClaudeSessions.exe`, `Consignes.exe` and `Conversations.exe` with `--check-install` (`LaunchCheck`) after the copy and restores the previous version when Windows refuses one
 - Conversations app (trial), a third executable (`Conversations.exe`, project `src/ClaudeSessions.Conversations`) with a Start menu shortcut, laid out as Consignes: a ☰ menu and the tabs of the open ClaudeSessions windows on the left, the selected tab's conversation on the right with the replies rendered in Markdown, the reasoning and the tool calls folded; it follows the active branch after `/rewind` and keeps the history before a compaction
 - Writing to a session from Conversations: a field at the bottom (`Enter` sends, `Shift+Enter` new line, a draft per tab) hands the message to ClaudeSessions through the `ClaudeSessions.Commands` named pipe (`SessionCommandPipe`), and ClaudeSessions types it into the tab's terminal; nothing is sent while the session asks for an approval
 - `src/ClaudeSessions.Ui`, a library holding the Markdown rendering of Consignes (`MarkdownDocumentBuilder`, `IMarkdownActions`, formerly `ConsigneDocumentBuilder` and `IConsigneActions`), shared with Conversations
@@ -45,6 +49,8 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Changed
 
+- Tab lifecycle moved to the core: `TabLifecycleService` decides whether each tab's session process exists (Dormant, Running, Failed; reasons NotStarted, Manual, Idle, Outdated) through the `ITerminalHost` and `ITabVisibility` ports, `SessionSignals` holds the title, turn and attention trackers formerly in `SessionWindowView`, and `TabTerminal` only displays and runs the process
+- A tab reached with `Ctrl+Tab` starts after 400 ms whether it slept or never started (a never-started tab used to start at once); dragging a tab never wakes it; when a closed tab's neighbour that sleeps becomes selected, it wakes
 - The app follows the Windows light/dark mode live: the chrome is repainted, the ☰ menu and dialogs use the Fluent theme, and the terminals switch live too, Campbell in dark mode and One Half Light in light mode as in Windows Terminal, with the selected tab taking the terminal background
 - `wsl/setup.sh` links every skill of `skill/` and the `claude-sessions-activity` probe
 - `publish.sh` builds both executables, and the update from the ☰ menu updates both

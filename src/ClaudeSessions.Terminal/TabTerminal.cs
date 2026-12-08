@@ -12,9 +12,11 @@ namespace ClaudeSessions.Terminal;
 
 /// <summary>
 /// The terminal of one tab: a Windows Terminal control connected to the session process. Each
-/// launch gets a fresh control and a fresh process; events are raised on the UI thread. A sleeping
-/// terminal has neither: it shows a placeholder until it is launched again. The app that hosts it
-/// says whether the dark mode is in force and paints its background, which shows before the control loads.
+/// launch gets a fresh control and a fresh process; events are raised on the UI thread. A stopped
+/// terminal has neither, and shows its background or the placeholder it is given until it is launched
+/// again. Whether a tab should run is decided elsewhere; the terminal only runs what it is told. The
+/// app that hosts it says whether the dark mode is in force and paints its background, which shows
+/// before the control loads.
 /// </summary>
 public sealed class TabTerminal : Border
 {
@@ -29,7 +31,6 @@ public sealed class TabTerminal : Border
     private TerminalControl? _connectedControl;
     private ConPtyConnection? _connection;
     private bool _redrawPending;
-    private DateTimeOffset _lastTouched;
 
     /// <summary>Creates an empty terminal; nothing runs until <see cref="Launch"/>.</summary>
     /// <param name="fontFamily">Font of the terminal.</param>
@@ -51,17 +52,11 @@ public sealed class TabTerminal : Border
     /// <summary>Raised when the process ends on its own, with its exit code.</summary>
     public event Action<int>? Exited;
 
+    /// <summary>Raised each time the terminal writes to the session, with what it wrote: keys, pastes, reports.</summary>
+    public event Action<string>? InputWritten;
+
     /// <summary>True once a process was launched and until it ends or is killed.</summary>
     public bool IsRunning { get; private set; }
-
-    /// <summary>True once the tab has launched a process, until it is put to sleep.</summary>
-    public bool WasLaunched { get; private set; }
-
-    /// <summary>True from the moment the tab is put to sleep until its next launch.</summary>
-    public bool IsSleeping { get; private set; }
-
-    /// <summary>Last launch, keystroke or look of the user at the terminal.</summary>
-    public DateTimeOffset LastTouched => _lastTouched;
 
     /// <summary>Starts the session process in a fresh terminal, ending any previous one.</summary>
     /// <param name="commandLine">Full command line of the process.</param>
@@ -81,36 +76,34 @@ public sealed class TabTerminal : Border
         };
         connection.Exited += code => Dispatcher.BeginInvoke(() => OnExited(connection, code));
         connection.StartFailed += reason => Dispatcher.BeginInvoke(() => OnExited(connection, -1));
-        connection.InputWritten += Touch;
+        connection.InputWritten += data => InputWritten?.Invoke(data);
         TerminalControl control = new() { Focusable = true };
         control.Loaded += (_, _) => Connect(control, connection);
         _connection = connection;
         _control = control;
         Child = control;
         IsRunning = true;
-        WasLaunched = true;
-        IsSleeping = false;
-        Touch();
     }
 
     /// <summary>
-    /// Puts the tab to sleep: ends the process and destroys the terminal control, so that both free
-    /// their memory, and shows a placeholder until the next <see cref="Launch"/>.
+    /// Ends the process without raising <see cref="Exited"/> and destroys the terminal control, so that
+    /// both free their memory; the terminal shows its background until the next <see cref="Launch"/>.
     /// </summary>
-    /// <param name="placeholder">What the tab shows while it sleeps.</param>
-    public void Sleep(UIElement placeholder)
+    public void Stop()
     {
         Kill();
         DestroyControl();
-        Child = placeholder;
-        WasLaunched = false;
-        IsSleeping = true;
+        Child = null;
     }
 
-    /// <summary>Records that the user is looking at the terminal.</summary>
-    public void MarkSeen()
+    /// <summary>Shows something in place of a stopped terminal, until the next <see cref="Launch"/>.</summary>
+    /// <param name="placeholder">What the tab shows.</param>
+    public void ShowPlaceholder(UIElement placeholder)
     {
-        Touch();
+        if (!IsRunning)
+        {
+            Child = placeholder;
+        }
     }
 
     /// <summary>Ends the process without raising <see cref="Exited"/>.</summary>
@@ -204,11 +197,6 @@ public sealed class TabTerminal : Border
     {
         _redrawPending = true;
         RedrawIfPending();
-    }
-
-    private void Touch()
-    {
-        _lastTouched = DateTimeOffset.UtcNow;
     }
 
     private void DestroyControl()

@@ -6,6 +6,7 @@ using Xunit;
 namespace ClaudeSessions.Tests.Consignes.Core;
 
 /// <summary>What the user did with the consignes.</summary>
+// category N/A §13.4 (malicious): the reading state is fed by the user's own clicks and the app's own file.
 public sealed class ReadingStateTests
 {
     /// <summary>Ticking and unticking a task; an untouched consigne keeps no entry.</summary>
@@ -98,5 +99,44 @@ public sealed class ReadingStateTests
 
         Assert.True(changed);
         Assert.Equal("", state.ResultOf(key, "comptes"));
+    }
+
+    /// <summary>A section follows its default until the user folds or unfolds it; a choice equal to the default keeps no entry.</summary>
+    [Fact]
+    public void FoldChoiceOverridesTheDefault()
+    {
+        ReadingState state = new();
+        ConsigneKey key = new("t", "a");
+        Assert.True(state.IsFolded(key, "G1", true));
+
+        state.SetFolded(key, "G1", false, true);
+        Assert.False(state.IsFolded(key, "G1", true));
+        state.SetFolded(key, "G1", true, true);
+
+        Assert.True(state.IsFolded(key, "G1", true));
+        Assert.Empty(state.Folds);
+    }
+
+    /// <summary>A choice still holds after the default flips: a section folded by hand stays folded once its steps are all ticked, then unticked.</summary>
+    [Fact]
+    public void FoldChoiceHoldsWhenTheDefaultFlips()
+    {
+        ReadingState state = new();
+        ConsigneKey key = new("t", "a");
+        state.SetFolded(key, "G1", true, false);
+
+        Assert.True(state.IsFolded(key, "G1", true));
+        Assert.True(state.IsFolded(key, "G1", false));
+    }
+
+    /// <summary>The fold choices of a consigne that disappeared are forgotten.</summary>
+    [Fact]
+    public void RetainForgetsGoneFolds()
+    {
+        ReadingState state = new();
+        state.SetFolded(new ConsigneKey("t", "gone"), "G1", true, false);
+
+        Assert.True(state.Retain(new HashSet<string>()));
+        Assert.Empty(state.Folds);
     }
 }

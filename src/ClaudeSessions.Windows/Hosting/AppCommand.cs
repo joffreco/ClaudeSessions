@@ -36,6 +36,9 @@ internal enum AppCommand
     /// <summary>Resume a failed session (Enter, only while its banner is shown).</summary>
     ResumeFailed,
 
+    /// <summary>Put the current tab to sleep, or wake it when it sleeps (Ctrl+Shift+S).</summary>
+    ToggleSleep,
+
     /// <summary>Larger font in every terminal (Ctrl+= or Ctrl+wheel up).</summary>
     ZoomIn,
 

@@ -7,6 +7,7 @@ using Xunit;
 namespace ClaudeSessions.Tests.Adapters;
 
 /// <summary>Saving and loading the preferences file.</summary>
+// category N/A §13.4 (malicious): the preferences file is written by the app itself in the user's profile; unreadable and wrong-typed content is covered.
 public sealed class JsonPreferencesStoreTests
 {
     /// <summary>Saved preferences load back.</summary>
@@ -44,6 +45,60 @@ public sealed class JsonPreferencesStoreTests
         ViewPreferences loaded = store.Load();
 
         Assert.Equal(new ViewPreferences(null, null, 4), loaded);
+    }
+
+    /// <summary>The choice to keep outdated tabs awake loads back.</summary>
+    [Fact]
+    public void Loads_back_outdated_tabs_kept_awake()
+    {
+        using TempFolder folder = new();
+        JsonPreferencesStore store = new(folder.File("preferences.json"));
+        store.Save(ViewPreferences.None with { SleepOutdatedTabs = false });
+
+        ViewPreferences loaded = store.Load();
+
+        Assert.False(loaded.SleepOutdatedTabs);
+    }
+
+    /// <summary>A file written before the choice existed loads with outdated tabs put to sleep, as before.</summary>
+    [Fact]
+    public void Loads_outdated_tabs_put_to_sleep_from_a_file_written_before_the_choice_existed()
+    {
+        using TempFolder folder = new();
+        string path = folder.File("preferences.json");
+        File.WriteAllText(path, "{\n  \"suspendAfterHours\": 24\n}");
+        JsonPreferencesStore store = new(path);
+
+        ViewPreferences loaded = store.Load();
+
+        Assert.Equal(new ViewPreferences(null, null, 24, true), loaded);
+    }
+
+    /// <summary>A choice of the wrong type, written by hand, reads as no preference: outdated tabs are put to sleep.</summary>
+    [Fact]
+    public void Reads_a_choice_of_the_wrong_type_as_no_preference()
+    {
+        using TempFolder folder = new();
+        string path = folder.File("preferences.json");
+        File.WriteAllText(path, "{\n  \"sleepOutdatedTabs\": \"no\"\n}");
+        JsonPreferencesStore store = new(path);
+
+        ViewPreferences loaded = store.Load();
+
+        Assert.Equal(ViewPreferences.None, loaded);
+    }
+
+    /// <summary>The default choice is not written, so that a file with no other preference is still deleted.</summary>
+    [Fact]
+    public void Writes_nothing_for_outdated_tabs_put_to_sleep()
+    {
+        using TempFolder folder = new();
+        string path = folder.File("preferences.json");
+        JsonPreferencesStore store = new(path);
+
+        store.Save(new ViewPreferences(14, null));
+
+        Assert.DoesNotContain("sleepOutdatedTabs", File.ReadAllText(path), System.StringComparison.Ordinal);
     }
 
     /// <summary>A file saved before the delay existed loads with no delay.</summary>

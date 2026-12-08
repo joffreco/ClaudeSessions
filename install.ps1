@@ -4,14 +4,14 @@ Installs claude-sessions for the current Windows user.
 
 .DESCRIPTION
 Copies the published apps, ClaudeSessions, Consignes and Conversations, to
-%LOCALAPPDATA%\Programs\ClaudeSessions, checks that Windows lets every assembly of the new version
-load (Smart App Control blocks some unsigned builds), then creates Start menu shortcuts and, unless
--NoStartup is given, shortcuts in shell:startup for ClaudeSessions and Consignes so the windows come
-back at every logon. Run it from Windows PowerShell after ./publish.sh has run in WSL. A running
-Consignes or Conversations is closed first and started again with -Restart.
+%LOCALAPPDATA%\Programs\ClaudeSessions, checks that Windows lets every executable of the new version
+start and every assembly load (Smart App Control blocks some unsigned builds), then creates Start
+menu shortcuts and, unless -NoStartup is given, shortcuts in shell:startup for ClaudeSessions and
+Consignes so the windows come back at every logon. Run it from Windows PowerShell after ./publish.sh
+has run in WSL. A running Consignes or Conversations is closed first and started again with -Restart.
 
 The previous version is kept in ClaudeSessions.previous and put back if the copy fails or Windows
-refuses an assembly of the new version. When the
+refuses an executable or an assembly of the new version. When the
 script runs from a WSL repository, it records the repository in install-source.json so that the
 app can update itself from its menu (Mettre a jour).
 
@@ -109,7 +109,7 @@ function Copy-App {
     try {
         New-Item -ItemType Directory -Force -Path $target | Out-Null
         Copy-Item -Path (Join-Path $Source '*') -Destination $target -Recurse -Force
-        Test-Assemblies
+        Test-Launch
         Write-InstallSource
     }
     catch {
@@ -121,11 +121,20 @@ function Copy-App {
     }
 }
 
-function Test-Assemblies {
-    # A blocked assembly only fails when loaded; Consignes loads them all and exits non-zero on the first refusal.
-    $check = Start-Process -FilePath $consignesExe -ArgumentList '--check-install' -Wait -PassThru -WindowStyle Hidden
-    if ($check.ExitCode -ne 0) {
-        throw "Windows refused to load an assembly of the new version (exit code $($check.ExitCode)); publish again to get new file hashes."
+function Test-Launch {
+    # Smart App Control refuses an executable when it starts and an assembly only when it is loaded:
+    # ClaudeSessions and Conversations exit at once, Consignes loads every assembly and exits non-zero on the first refusal.
+    $remedy = 'A rebuild of the same code gives the same file hashes; turn Smart App Control off or sign the binaries.'
+    foreach ($file in @($exe, $consignesExe, $conversationsExe)) {
+        try {
+            $check = Start-Process -FilePath $file -ArgumentList '--check-install' -Wait -PassThru -WindowStyle Hidden
+        }
+        catch {
+            throw "Windows refused to start $(Split-Path $file -Leaf) of the new version: $($_.Exception.Message) $remedy"
+        }
+        if ($check.ExitCode -ne 0) {
+            throw "Windows refused to load $(Split-Path $file -Leaf) or one of its assemblies (exit code $($check.ExitCode)). $remedy"
+        }
     }
 }
 

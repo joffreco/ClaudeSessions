@@ -85,6 +85,27 @@ internal sealed class BoardController
         return _state.IsTicked(key, index);
     }
 
+    /// <summary>Tells whether a section of a consigne is folded.</summary>
+    /// <param name="key">The consigne.</param>
+    /// <param name="heading">The text of the section's heading.</param>
+    /// <param name="byDefault">Whether the section is folded by default now.</param>
+    /// <returns>True when folded.</returns>
+    public bool IsFolded(ConsigneKey key, string heading, bool byDefault)
+    {
+        return _state.IsFolded(key, heading, byDefault);
+    }
+
+    /// <summary>Records that the user folded or unfolded a section of a consigne.</summary>
+    /// <param name="key">The consigne.</param>
+    /// <param name="heading">The text of the section's heading.</param>
+    /// <param name="folded">The new state.</param>
+    /// <param name="byDefault">Whether the section is folded by default now.</param>
+    public void SetFolded(ConsigneKey key, string heading, bool folded, bool byDefault)
+    {
+        _state.SetFolded(key, heading, folded, byDefault);
+        Save();
+    }
+
     /// <summary>The result last sent from a consigne's field.</summary>
     /// <param name="key">The consigne.</param>
     /// <param name="name">The field's name.</param>

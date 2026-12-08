@@ -6,11 +6,16 @@ using ClaudeSessions.Core.Domain;
 
 namespace ClaudeSessions.Adapters;
 
-/// <summary>Reads what claude-sessions-activity prints: <c>transcript=&lt;epoch seconds or empty&gt;</c> and <c>children=&lt;count&gt;</c>.</summary>
+/// <summary>
+/// Reads what claude-sessions-activity prints: <c>transcript=&lt;epoch seconds or empty&gt;</c>, <c>children=&lt;count&gt;</c>,
+/// and the optional <c>running=</c> and <c>installed=</c> Claude Code versions.
+/// </summary>
 public static class TabActivityReport
 {
     private const string TranscriptKey = "transcript";
     private const string ChildrenKey = "children";
+    private const string RunningKey = "running";
+    private const string InstalledKey = "installed";
     private static readonly long LastUnixSecond = DateTimeOffset.MaxValue.ToUnixTimeSeconds();
 
     /// <summary>Parses the output of the probe.</summary>
@@ -27,13 +32,20 @@ public static class TabActivityReport
         {
             return null;
         }
+        string? running = VersionOf(values, RunningKey);
+        string? installed = VersionOf(values, InstalledKey);
         if (transcript.Length == 0)
         {
-            return new TabActivity(null, childCount);
+            return new TabActivity(null, childCount, running, installed);
         }
         return long.TryParse(transcript, NumberStyles.None, CultureInfo.InvariantCulture, out long seconds) && seconds <= LastUnixSecond
-            ? new TabActivity(DateTimeOffset.FromUnixTimeSeconds(seconds), childCount)
+            ? new TabActivity(DateTimeOffset.FromUnixTimeSeconds(seconds), childCount, running, installed)
             : null;
+    }
+
+    private static string? VersionOf(Dictionary<string, string> values, string key)
+    {
+        return values.TryGetValue(key, out string? version) && version.Length > 0 ? version : null;
     }
 
     private static Dictionary<string, string> Lines(string output)

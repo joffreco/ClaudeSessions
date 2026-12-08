@@ -61,13 +61,14 @@ public sealed class WorkspaceConversationTabSource : IConversationTabSource
                 continue;
             }
             window++;
+            string? name = WindowName.Normalize(StringOf(windowElement, "name"));
             foreach (JsonElement tab in ArrayOf(windowElement, "tabs"))
             {
                 if (TabId.TryParse(StringOf(tab, "id"), out TabId id) && SessionId.TryParse(StringOf(tab, "sessionId"), out SessionId session))
                 {
                     string cwd = StringOf(tab, "cwd") ?? "";
                     SessionTab saved = new(id, cwd, session, StringOf(tab, "title"));
-                    tabs.Add(new ConversationTab(id, saved.DisplayTitle, cwd, session, windowId, window));
+                    tabs.Add(new ConversationTab(id, saved.DisplayTitle, cwd, session, windowId, window, name));
                 }
             }
         }

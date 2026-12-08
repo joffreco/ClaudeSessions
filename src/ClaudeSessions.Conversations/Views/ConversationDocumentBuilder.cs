@@ -261,7 +261,7 @@ internal static class ConversationDocumentBuilder
         return new BlockUIContainer(content) { Margin = new Thickness(0, 0, 0, 10) };
     }
 
-    // A reply: its text written between tool calls is a progress update, drawn discreet; in the final response,
+    // A reply: its text written between tool calls is a progress update, drawn smaller; in the final response,
     // the text after the last tool call is set apart, with the time the transcript gives it.
     private static List<Block> Reply(AssistantMessage reply, bool final)
     {
@@ -318,12 +318,13 @@ internal static class ConversationDocumentBuilder
         return answer;
     }
 
-    // A progress update, written between two tool calls: smaller and in secondary color.
+    // A progress update, written between two tool calls: smaller, in the color of the answers, so that a text shown
+    // as the last reply keeps its color once another reply follows it.
     private static Section ProgressUpdate(string text)
     {
         Section section = new() { Margin = new Thickness(0, 2, 0, 2), FontSize = MarkdownDocumentBuilder.CodeSize };
         section.Blocks.AddRange(MarkdownDocumentBuilder.BlocksOf(MarkdownReader.Read(text), ReadOnly));
-        section.SetResourceReference(TextElement.ForegroundProperty, "TextFillColorSecondaryBrush");
+        section.SetResourceReference(TextElement.ForegroundProperty, "TextFillColorPrimaryBrush");
         return section;
     }
 

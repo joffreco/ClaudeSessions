@@ -3,44 +3,24 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using ClaudeSessions.Adapters;
-using ClaudeSessions.Core.Transcripts.Domain;
-using ClaudeSessions.Core.Transcripts.Interfaces;
 
 namespace ClaudeSessions.Conversations.Views;
 
 /// <summary>
-/// Updates the apps from Conversations. When ClaudeSessions runs, it holds files the update replaces and has
-/// its own sessions to end in order, so the update is handed to it: it asks in its window, then quits with
-/// the other apps and comes back with them. Otherwise Conversations runs the update itself, as ClaudeSessions
-/// would: pull and compare, ask, publish while everything keeps running, then quit and let install.ps1
-/// replace the apps and start Conversations again.
+/// Updates Conversations alone, whether ClaudeSessions runs or not: Conversations lives in its own folder, with its own
+/// copy of its assemblies, so it is replaced while ClaudeSessions, its sessions and Consignes keep running. The steps
+/// are those of ClaudeSessions' update: pull and compare, ask, publish Conversations while it keeps running, then quit
+/// and let install.ps1 -ConversationsOnly replace its folder and start it again.
 /// </summary>
 /// <param name="owner">The window that owns the messages.</param>
 /// <param name="settings">The wsl.exe to run.</param>
-/// <param name="commands">The channel to ClaudeSessions.</param>
-internal sealed class UpdateFlow(Window owner, AppSettings settings, ISessionCommands commands)
+internal sealed class UpdateFlow(Window owner, AppSettings settings)
 {
     private const string Caption = "Mise à jour";
 
     /// <summary>Runs the update to its end, or until the user declines or a step fails.</summary>
-    /// <returns>A task that completes when the update is handed over, declined or failed; on success the app quits.</returns>
+    /// <returns>A task that completes when the update is declined or failed; on success the app quits.</returns>
     public async Task RunAsync()
-    {
-        WindowOutcome delegated = await commands.UpdateAsync().ConfigureAwait(true);
-        if (delegated == WindowOutcome.Done)
-        {
-            Inform("ClaudeSessions mène la mise à jour : réponds à ses questions dans sa fenêtre. Conversations se fermera avec lui et reviendra avec la nouvelle version.", MessageBoxImage.Information);
-            return;
-        }
-        if (delegated == WindowOutcome.NoSuchWindow)
-        {
-            Inform("ClaudeSessions tourne sans fenêtre ouverte et ne peut pas mener la mise à jour. Quitte-le, puis recommence.", MessageBoxImage.Warning);
-            return;
-        }
-        await RunHereAsync().ConfigureAwait(true);
-    }
-
-    private async Task RunHereAsync()
     {
         InstallSource? source = SelfUpdater.Source;
         if (source is null)
@@ -70,14 +50,14 @@ internal sealed class UpdateFlow(Window owner, AppSettings settings, ISessionCom
         WslRun build;
         using (Progress("Compilation de la nouvelle version…"))
         {
-            build = await SelfUpdater.PublishAsync(settings.WslExecutable, source).ConfigureAwait(true);
+            build = await SelfUpdater.PublishAsync(settings.WslExecutable, source, conversationsOnly: true).ConfigureAwait(true);
         }
         if (!build.Succeeded)
         {
             Inform("La compilation a échoué ; l'app continue avec la version actuelle.\n\n" + build.Tail, MessageBoxImage.Error);
             return;
         }
-        if (SelfUpdater.StartInstaller(source, "Conversations", waitForExit: true) is string error)
+        if (SelfUpdater.StartInstaller(source, "Conversations", conversationsOnly: true) is string error)
         {
             Inform("L'installeur n'a pas démarré ; l'app continue avec la version actuelle.\n\n" + error, MessageBoxImage.Error);
             return;
@@ -94,7 +74,10 @@ internal sealed class UpdateFlow(Window owner, AppSettings settings, ISessionCom
         {
             text += $"\n\nLe dépôt a {check.UncommittedFiles} fichier(s) modifié(s) non commité(s) : la mise à jour les installe aussi.";
         }
-        return text + "\n\nConversations se ferme pendant l'installation et revient ensuite. Installer maintenant ?";
+        return text
+            + "\n\nSeul Conversations se ferme pendant l'installation et revient ensuite : ClaudeSessions, ses sessions et Consignes continuent."
+            + "\n\nCe qui touche aussi ClaudeSessions n'agit qu'après sa propre mise à jour (☰ de ClaudeSessions) : une nouvelle commande, que Conversations signale par « ClaudeSessions ne répond pas », ou un changement de ce que ClaudeSessions écrit pour Conversations (l'espace de travail, l'état des onglets), qu'une version plus récente de Conversations pourrait mal lire sans rien dire."
+            + "\n\nInstaller maintenant ?";
     }
 
     private void Inform(string text, MessageBoxImage image)

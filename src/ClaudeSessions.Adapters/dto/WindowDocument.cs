@@ -17,6 +17,9 @@ public sealed record WindowDocument
     /// <summary>Tab shown in the window, if any.</summary>
     public string? SelectedTabId { get; init; }
 
+    /// <summary>Name the user gave the window; null when it has none.</summary>
+    public string? Name { get; init; }
+
     /// <summary>Tabs of the window, in display order.</summary>
     public List<TabDocument> Tabs { get; init; } = [];
 }

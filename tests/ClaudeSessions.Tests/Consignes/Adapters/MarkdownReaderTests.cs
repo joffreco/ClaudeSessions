@@ -5,6 +5,7 @@ using Xunit;
 namespace ClaudeSessions.Tests.Consignes.Adapters;
 
 /// <summary>Reading a consigne's Markdown into the blocks the window draws.</summary>
+// category N/A §13.4 (malicious): consignes are Markdown written by Claude sessions on this machine and shown in a FlowDocument, which runs no script.
 public sealed class MarkdownReaderTests
 {
     /// <summary>A fenced block keeps its exact text and language, ready to copy.</summary>
@@ -169,5 +170,26 @@ public sealed class MarkdownReaderTests
     private static string TextOf(TableCell cell)
     {
         return string.Concat(cell.Inlines.Select(inline => inline.Text)).Trim();
+    }
+
+    /// <summary>The folded mark on a heading flags it and is not shown; the heading's plain text leaves it out.</summary>
+    [Fact]
+    public void FoldedMarkFlagsTheHeading()
+    {
+        HeadingBlock heading = Assert.IsType<HeadingBlock>(Assert.Single(MarkdownReader.Read("## G1 — **essai** <!-- folded -->").Blocks));
+
+        Assert.True(heading.Folded);
+        Assert.Equal("G1 — essai", heading.Text);
+        Assert.DoesNotContain(heading.Inlines, inline => inline.Text.Contains("folded", System.StringComparison.Ordinal));
+    }
+
+    /// <summary>A heading without the mark is not folded by the session.</summary>
+    [Fact]
+    public void UnmarkedHeadingIsNotFolded()
+    {
+        HeadingBlock heading = Assert.IsType<HeadingBlock>(Assert.Single(MarkdownReader.Read("### G2").Blocks));
+
+        Assert.False(heading.Folded);
+        Assert.Equal("G2", heading.Text);
     }
 }

@@ -117,6 +117,14 @@ internal sealed class TranscriptLog
     /// <summary>Gets the session this transcript continues in, once its last line says so; null otherwise.</summary>
     public SessionId? ContinuedIn { get; private set; }
 
+    /// <summary>
+    /// Gets when the last message still waiting in Claude Code's queue was queued, as the lines read so far tell; null when
+    /// none waits. Not kept in a snapshot: a log restored from one knows of no queue until the next change of it.
+    /// </summary>
+    public DateTimeOffset? QueuedSince { get; private set; }
+
+    private int _queued;
+
     /// <summary>Reads what was added to the file since the last refresh.</summary>
     /// <returns>False when the file no longer exists.</returns>
     public bool Refresh()
@@ -167,6 +175,8 @@ internal sealed class TranscriptLog
             _records.Clear();
             _offset = _savedOffset = 0;
             ContinuedIn = null;
+            _queued = 0;
+            QueuedSince = null;
             Version++;
             slice = Read(Start(), ChunkBytes);
             if (slice is null)
@@ -228,6 +238,28 @@ internal sealed class TranscriptLog
     }
 
 
+    // A tail read may start after an enqueue or before a dequeue it never saw: the count never goes below none.
+    private void Apply(QueueOperation operation)
+    {
+        switch (operation.Operation)
+        {
+            case QueueOperation.Enqueue:
+                _queued++;
+                QueuedSince = operation.Timestamp ?? QueuedSince ?? LastWrite;
+                break;
+            case QueueOperation.Dequeue or QueueOperation.Remove:
+                _queued = Math.Max(0, _queued - 1);
+                break;
+            case QueueOperation.PopAll:
+                _queued = 0;
+                break;
+        }
+        if (_queued == 0)
+        {
+            QueuedSince = null;
+        }
+    }
+
     // Parses every complete line from start and returns how many bytes were consumed, start included.
     private int ReadLines(byte[] bytes, int start)
     {
@@ -242,6 +274,10 @@ internal sealed class TranscriptLog
             {
                 _records.Add(record);
                 Version++;
+            }
+            else if (length > 0 && TranscriptLineParser.Queue(bytes.AsMemory(start, length)) is { } operation)
+            {
+                Apply(operation);
             }
             else if (length > 0 && SessionId.TryParse(TranscriptLineParser.ContinuedIn(bytes.AsMemory(start, length)), out SessionId continued))
             {

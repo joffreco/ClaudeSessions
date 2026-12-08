@@ -51,6 +51,12 @@ internal sealed class CoordinatorCommands(Dispatcher dispatcher, WindowCoordinat
     }
 
     /// <inheritdoc />
+    public Task<WindowOutcome> RenameWindowAsync(WindowId windowId, string? name)
+    {
+        return dispatcher.InvokeAsync(() => coordinator.RenameWindow(windowId, name)).Task;
+    }
+
+    /// <inheritdoc />
     public Task<WindowOutcome> UpdateAsync()
     {
         return dispatcher.InvokeAsync(coordinator.UpdateFromConversations).Task;

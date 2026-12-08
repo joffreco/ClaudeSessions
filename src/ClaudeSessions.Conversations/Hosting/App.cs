@@ -24,11 +24,16 @@ internal sealed class App : Application
         ShutdownMode = ShutdownMode.OnMainWindowClose;
     }
 
-    /// <summary>Starts the application, or brings the running instance to the front.</summary>
+    /// <summary>Starts the application, brings the running instance to the front, or runs the launch check.</summary>
+    /// <param name="args">The command line.</param>
     /// <returns>The process exit code.</returns>
     [STAThread]
-    public static int Main()
+    public static int Main(string[] args)
     {
+        if (LaunchCheck.IsRequested(args))
+        {
+            return InstallCheck.Run(AppContext.BaseDirectory, Console.Error);
+        }
         SingleInstanceGate? gate = SingleInstanceGate.TryAcquire(SingleInstanceGate.Conversations);
         if (gate is null)
         {

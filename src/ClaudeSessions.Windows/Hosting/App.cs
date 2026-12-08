@@ -31,11 +31,16 @@ internal sealed class App : Application, IDisposable
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
     }
 
-    /// <summary>Starts the application, or brings the running instance to the front.</summary>
+    /// <summary>Starts the application, brings the running instance to the front, or runs the launch check.</summary>
+    /// <param name="args">The command line.</param>
     /// <returns>The process exit code.</returns>
     [STAThread]
-    public static int Main()
+    public static int Main(string[] args)
     {
+        if (LaunchCheck.IsRequested(args))
+        {
+            return 0;
+        }
         SingleInstanceGate? gate = SingleInstanceGate.TryAcquire(SingleInstanceGate.ClaudeSessions);
         if (gate is null)
         {
@@ -69,8 +74,10 @@ internal sealed class App : Application, IDisposable
         WheelScrollService wheel = new(preferences);
         ZoomService zoom = new(preferences, settings.FontSize);
         WslCommandLine commandLine = new(settings);
-        IdleSuspensionService sleep = new(preferences, new WslTabActivityProbe(settings.WslExecutable, commandLine), TimeProvider.System);
-        _coordinator = new WindowCoordinator(service, commandLine, settings, zoom, wheel, sleep, _tabStates);
+        WslTabActivityProbe probe = new(settings.WslExecutable, commandLine);
+        IdleSuspensionService sleep = new(preferences, probe, TimeProvider.System);
+        OutdatedTabSleep outdated = new(preferences, probe, TimeProvider.System);
+        _coordinator = new WindowCoordinator(service, commandLine, settings, zoom, wheel, sleep, outdated, _tabStates);
         _keyboard = new KeyboardRouter(wheel, _coordinator.ClearBadges);
         _coordinator.Start();
         WindowCoordinator coordinator = _coordinator;

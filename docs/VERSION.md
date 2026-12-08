@@ -5,6 +5,45 @@
 
 ---
 
+## Unreleased (Conversations folder, window names) — 2026-12-08
+
+No tag exists yet; this entry covers the uncommitted change-set on top of `d20822c`: window names, the Stop button, the queued-message and background-turn fixes, and Conversations updating alone from its own subfolder.
+
+### Breaking changes
+- Conversations moves into its own subfolder, `%LOCALAPPDATA%\Programs\ClaudeSessions\Conversations\`, with its own assemblies; `publish.sh` now publishes it to `publish/Conversations/`. `install.ps1` requires `Conversations\Conversations.exe` in `publish/` (a root `Conversations.exe` no longer counts) and fails otherwise.
+- The first install of this change must be a full one. The installed Conversations still hands its update to ClaudeSessions, and `install.ps1 -ConversationsOnly` is refused until the subfolder exists. Use **☰ → Vérifier les mises à jour** in ClaudeSessions, or `install.ps1` after quitting ClaudeSessions with Quitter.
+- The full install empties the `Conversations` subfolder, deletes the old root `Conversations.*` files (exe, dll, pdb, xml, deps.json, runtimeconfig.json) and repoints the Conversations shortcuts (Start menu, desktop, taskbar pins) at the subfolder. Taskbar pins are repaired on a best-effort basis: if a pinned Conversations no longer opens, unpin and pin it again.
+- Conversations' own ☰ « Vérifier les mises à jour » no longer hands the update to ClaudeSessions: it replaces only its subfolder, while ClaudeSessions and Consignes keep running (the phone still hands over to ClaudeSessions). A change that also touches ClaudeSessions only takes effect after ClaudeSessions' own update; Conversations says so in its confirmation.
+- `workspace.json` windows gain an optional `name`, written only for a renamed window. An older build ignores it, so a rollback shows « Fenêtre N » again; nothing is lost in the file.
+- New pipe/bridge command `rename` (window name). An older ClaudeSessions leaves it unanswered, and Conversations reports « ClaudeSessions ne répond pas » when a window is renamed: ClaudeSessions must be updated too.
+- An interrupted Conversations-only update leaves the marker `Conversations.updating` in the installation folder; every later `-ConversationsOnly` run is refused until a full update repairs it (the full install removes the marker).
+
+### Manual deployment steps
+Run these in order:
+
+1. **Publish (WSL)** — only when installing by hand; the ☰ menu update publishes for you. Builds all three apps, Conversations into `publish/Conversations/` (the folder is wiped first so no file of an older build stays).
+   ```bash
+   cd ~/Sources/ClaudeSessions && ./publish.sh
+   ```
+2. **Full install, from ClaudeSessions' menu or by hand** — **☰ → Vérifier les mises à jour** in ClaudeSessions does steps 1 and 3 itself. By hand, quit ClaudeSessions with **Quitter** first, then run in Windows PowerShell:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File \\wsl.localhost\Debian\home\joff\Sources\ClaudeSessions\install.ps1 -Restart
+   ```
+   It closes Conversations and Consignes, copies the three apps (Conversations into its subfolder), checks that each executable starts and every assembly loads (it restores the previous version otherwise), deletes the old root `Conversations.*` files, repoints the shortcuts and starts the apps again. Every ClaudeSessions tab relaunches; sessions resume.
+3. **Check the shortcuts** — open Conversations from the Start menu, the desktop and the taskbar pin. Re-pin the taskbar button if it does not open Conversations.
+4. **Later Conversations-only updates** — nothing to do by hand: ☰ → « Vérifier les mises à jour » in Conversations. To run it by hand after `./publish.sh --conversations`:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File \\wsl.localhost\Debian\home\joff\Sources\ClaudeSessions\install.ps1 -WaitForProcess <pid> -Restart -ConversationsOnly
+   ```
+
+### Notes
+- Verify: `%LOCALAPPDATA%\Programs\ClaudeSessions\Conversations\Conversations.exe` exists, no `Conversations.*` file remains at the root of `%LOCALAPPDATA%\Programs\ClaudeSessions`, and a window renamed with the ✎ pencil in Conversations keeps its name after ClaudeSessions restarts (`name` in `workspace.json`).
+- Rollback: a full install keeps the previous version in `ClaudeSessions.previous` and restores it on a failed copy or refused assembly; a Conversations-only update keeps `ClaudeSessions.conversations-previous` and restores it likewise. Shortcut repointing is not undone.
+- The `rename` command and the shared changes reach ClaudeSessions only through its own update, so after a Conversations-only update run the ClaudeSessions menu update too when a release touches the shared code.
+- No WSL step: `wsl/setup.sh` needs no rerun for this change.
+
+---
+
 ## Unreleased — 2026-11-04
 
 No tag exists yet; this entry covers everything since the commit `33eb125`, up to the working tree on top of `origin/main` (hook records on the Windows side, approval signal, taskbar badge, quick tab switcher, AltGr, then Consignes, auto-sleep of idle tabs, window bounds in device pixels, light/dark mode).
@@ -12,12 +51,15 @@ No tag exists yet; this entry covers everything since the commit `33eb125`, up t
 ### Breaking changes
 - Consignes is merged into this repository as a second executable, `Consignes.exe`, installed in the same folder as `ClaudeSessions.exe` (`%LOCALAPPDATA%\Programs\ClaudeSessions`). The standalone Consignes install (`%LOCALAPPDATA%\Programs\Consignes`, its shortcuts and `%LOCALAPPDATA%\Consignes`) conflicts with it and must be removed; its `state.json` becomes `%LOCALAPPDATA%\ClaudeSessions\consignes-state.json`.
 - `publish.sh` and `install.ps1` now require both `ClaudeSessions.exe` and `Consignes.exe` (and `Markdig.dll`) in `publish/`; `install.ps1` fails when either exe is missing.
-- `install.ps1` runs `Consignes.exe --check-install` after the copy; when Windows refuses to load an assembly (Smart App Control), it restores the previous version and exits with an error. Publishing again produces new file hashes.
+- `install.ps1` runs `ClaudeSessions.exe`, `Consignes.exe` and `Conversations.exe` with `--check-install` after the copy; when Windows refuses to start one of them or to load an assembly (Smart App Control), it restores the previous version and exits with an error. Publishing again does not help: the build is deterministic, so the same code gives the same file hashes, and the executables are the generic .NET apphost (a build from Linux embeds no resource), whose hash stays the same even when the code changes. Smart App Control can withdraw its trust from a file it ran before (2026-11-16, `ClaudeSessions.exe` installed on 2026-11-12). The remedies are to turn Smart App Control off or to sign the binaries with a certificate from a public authority; a self-signed certificate is not enough.
 - The update from the menu now also installs uncommitted changes: a repository with uncommitted files is never reported up to date, and the confirmation names how many files the update installs.
 - The update from the menu adds the `Consignes` shortcuts next to existing `Claude Sessions` ones (Start menu, and Startup when that one is there); it never overwrites or recreates a shortcut removed by hand.
 - The hook records and the approval signals are written in `%LOCALAPPDATA%\ClaudeSessions\session-tabs`, a folder the app passes to the hook through `WSLENV` (`CLAUDE_SESSIONS_RECORDS`). A tab started by an older app has no such variable: its session is still recorded in `~/.claude/session-tabs`, but its approvals are not signalled. Tabs relaunched by the updated app are not affected.
 - `workspace.json` now stores the window bounds in device pixels and marks them with a `unit` field. A file without `unit` is read as the old device-independent bounds, which WPF applies once; the next save writes pixels. An older build reading a file saved by this one ignores `unit` and misplaces windows on a monitor whose scaling is not 100 %, so a rollback should be followed by moving them back.
 - New setting `activityProbePath` in `settings.json` (default `/home/joff/.local/bin/claude-sessions-activity`): the WSL probe the app runs before it puts a tab to sleep. Without the link `setup.sh` creates, the probe fails and no tab ever sleeps; nothing else breaks. Auto-sleep is off until a delay is chosen in ☰ → « Veille des onglets inactifs » (1, 2, 4, 8 or 24 hours).
+- `preferences.json` gains `sleepOutdatedTabs`, written only when it is `false` (☰ « Veille des onglets d'une ancienne version » off); a missing key means on, so outdated tabs are put to sleep until the user turns it off. An older build reading the file ignores the key.
+- `wsl/claude-sessions-activity` now prints `running=` and `installed=` lines besides `transcript=` and `children=`; the sleep of outdated tabs reads them. The app runs the script behind `activityProbePath`, so that path must lead to this repository's script: a link made by an older `setup.sh` already does, a copy does not.
+- The consignes reading state (`consignes-state.json`) gains `folds` (fold choices by consigne and heading). An older state file without it loads with default folds; an older build reading a newer file ignores `folds`.
 
 ### Manual deployment steps
 Run these in order:
@@ -36,6 +78,9 @@ Run these in order:
 
 ### Notes
 - Verify: `ls -l ~/.local/bin/claude-sessions-activity ~/.claude/skills/breakpoint-consignes` point into this repository, and `~/.local/bin/claude-sessions-activity <tab_uuid> <session_uuid>` prints `transcript=` and `children=` lines; the ☰ menu of ClaudeSessions shows « Veille des onglets inactifs » and « Consignes (N non lues) » (which starts `Consignes.exe`); in a Claude session, `consigne list` runs and `ls -l ~/.claude/skills/consignes` points into this repository.
+- This install restarts ClaudeSessions like any update (the script closes the running apps and starts them again with `-Restart`, or the menu update does), so every tab relaunches; sessions resume.
+- Hand check to do after the install, not yet proven: on a hidden tab, « Réveiller » (right-click on the tab header) must start the session's process before the tab is shown. Verify in WSL with `pgrep -f <session_uuid>` right after the click, before selecting the tab. It takes the same path as **☰ → Réveiller tous les onglets**: a hidden tab's terminal is `Hidden`, not `Collapsed`, so that its control loads and its process starts at the size it will show; this check confirms it for the single-tab entry.
+- Verify the probe: `~/.local/bin/claude-sessions-activity <tab_uuid> <session_uuid>` now also prints `running=` and `installed=`; `ls -l ~/.local/bin/claude-sessions-activity` must point into this repository, otherwise rerun `wsl/setup.sh` (step 1).
 - Rollback: `install.ps1` keeps the previous version in `ClaudeSessions.previous` and restores it on a failed copy or a refused assembly. The shortcuts and the removal of the standalone app are not undone by it.
 - Light/dark mode needs no step: the terminals follow the Windows app mode live (Campbell in dark mode, One Half Light in light mode, the selected tab taking the terminal background), with no new setting, file, script or WSL link, and it ships through ☰ → Vérifier les mises à jour. Verify by switching the Windows app mode (Settings → Personalization → Colors): the tab strip and the open terminals repaint at once, and a sleeping tab takes the mode in force when it wakes. Terminals no longer stay dark in light mode; Claude Code's own theme is still chosen with `/theme` in a session.
 - New optional setting `consignesPollSeconds` in `settings.json` (default 2); nothing to add.

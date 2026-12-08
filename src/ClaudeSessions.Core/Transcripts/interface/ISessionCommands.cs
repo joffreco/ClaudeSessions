@@ -30,6 +30,12 @@ public interface ISessionCommands
     /// <returns>What became of the command.</returns>
     Task<WindowOutcome> OpenTabAsync(WindowId windowId);
 
+    /// <summary>Names an open window, shown instead of its number, or takes its name away.</summary>
+    /// <param name="windowId">The window.</param>
+    /// <param name="name">The name as typed; null or nothing but spaces takes the name away.</param>
+    /// <returns>Done, or NoSuchWindow when no open window has this id.</returns>
+    Task<WindowOutcome> RenameWindowAsync(WindowId windowId, string? name);
+
     /// <summary>
     /// Starts the update of the apps from ClaudeSessions, which asks its questions in its own window, then quits
     /// with the other apps and comes back with them; it returns as soon as the update has started.

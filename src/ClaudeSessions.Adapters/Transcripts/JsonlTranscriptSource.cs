@@ -94,19 +94,19 @@ public sealed class JsonlTranscriptSource : ITranscriptSource
 
     private static Conversation FullConversation(SessionId session, TranscriptLog log)
     {
-        return new Conversation(session, ConversationMapper.Map(ActiveBranch.Resolve(log.Records), log.Records), ConversationMapper.Skills(log.Records), log.LastWrite);
+        return new Conversation(session, ConversationMapper.Map(ActiveBranch.Resolve(log.Records), log.Records), ConversationMapper.Skills(log.Records), log.LastWrite, log.QueuedSince);
     }
 
     // The end of a file holds no whole chain: its lines are taken in file order, without the subagents'.
     private static Conversation RecentConversation(SessionId session, TranscriptLog log)
     {
-        return RecentConversation(session, log.Records, log.LastWrite);
+        return RecentConversation(session, log.Records, log.LastWrite, log.QueuedSince);
     }
 
-    private static Conversation RecentConversation(SessionId session, IReadOnlyList<Dto.TranscriptRecord> records, DateTimeOffset? lastWrite)
+    private static Conversation RecentConversation(SessionId session, IReadOnlyList<Dto.TranscriptRecord> records, DateTimeOffset? lastWrite, DateTimeOffset? queuedSince)
     {
         List<Dto.TranscriptRecord> main = [.. records.Where(record => !record.IsSidechain)];
-        return new Conversation(session, ConversationMapper.Map(main, records), [], lastWrite);
+        return new Conversation(session, ConversationMapper.Map(main, records), [], lastWrite, queuedSince);
     }
 
     private Conversation? Read(SessionId session, Dictionary<SessionId, Cached> cache, Func<string, TranscriptLog> open, Func<SessionId, TranscriptLog, Conversation> map, bool skipWhenSnapshot)
@@ -129,7 +129,7 @@ public sealed class JsonlTranscriptSource : ITranscriptSource
                     // fetching anything, or not at all when there is none.
                     if (skipWhenSnapshot && !cache.ContainsKey(session) && Find(session) is string path && _snapshots.Has(path))
                     {
-                        return _snapshots.LoadTail(path) is TranscriptTail tail ? RecentConversation(session, tail.Records, tail.LastWrite) : null;
+                        return _snapshots.LoadTail(path) is TranscriptTail tail ? RecentConversation(session, tail.Records, tail.LastWrite, null) : null;
                     }
                     Release(cache, session);
                 }
@@ -152,9 +152,9 @@ public sealed class JsonlTranscriptSource : ITranscriptSource
                     cached.Conversation = map(session, cached.Log);
                     cached.Version = cached.Log.Version;
                 }
-                else if (cached.Conversation.LastWrite != cached.Log.LastWrite)
+                else if (cached.Conversation.LastWrite != cached.Log.LastWrite || cached.Conversation.QueuedSince != cached.Log.QueuedSince)
                 {
-                    cached.Conversation = cached.Conversation with { LastWrite = cached.Log.LastWrite };
+                    cached.Conversation = cached.Conversation with { LastWrite = cached.Log.LastWrite, QueuedSince = cached.Log.QueuedSince };
                 }
                 return cached.Conversation;
             }

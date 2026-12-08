@@ -52,6 +52,7 @@ public sealed class WorkspaceDocumentMapper
                 Unit = window.Bounds.Unit.ToString(),
             },
             SelectedTabId = window.SelectedTabId?.ToString(),
+            Name = window.Name,
             Tabs = window.Tabs.Select(ToDocument).ToList(),
         };
     }
@@ -91,7 +92,8 @@ public sealed class WorkspaceDocumentMapper
             status,
             new WindowBounds(bounds.Left, bounds.Top, bounds.Width, bounds.Height, bounds.Maximized, UnitOf(bounds)),
             tabs,
-            selected);
+            selected,
+            document.Name);
     }
 
     private static BoundsUnit UnitOf(BoundsDocument bounds)

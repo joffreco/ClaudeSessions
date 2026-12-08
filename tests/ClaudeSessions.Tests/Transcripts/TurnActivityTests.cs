@@ -76,6 +76,89 @@ public sealed class TurnActivityTests
         Assert.False(TurnActivity.Of(conversation, Sent.AddSeconds(30))?.AwaitsAnswer);
     }
 
+    /// <summary>
+    /// A background agent's notice starts a turn with no prompt in the transcript: the replies after the last end run
+    /// as a turn, from the first of them, and a question they ask waits for the user.
+    /// </summary>
+    [Fact]
+    public void A_turn_resumed_by_a_background_notice_runs_from_its_first_reply()
+    {
+        Conversation conversation = Of(
+            new UserPrompt(Sent, "Liste"),
+            new AssistantMessage(Sent.AddSeconds(4), [new AssistantText("Lancé")], 50),
+            new TurnEnd(Sent.AddSeconds(5), TimeSpan.FromSeconds(5), false),
+            new AssistantMessage(Sent.AddMinutes(20), [new ToolCall("t1", "Bash", "{}", new ToolResult("ok", false))], 70),
+            new AssistantMessage(Sent.AddMinutes(21), [new ToolCall("t2", "AskUserQuestion", "{}", null)], 30));
+
+        TurnProgress? progress = TurnActivity.Of(conversation, Sent.AddMinutes(22));
+
+        Assert.Equal(new TurnProgress(Sent.AddMinutes(20), 100, "AskUserQuestion"), progress);
+        Assert.True(progress?.AwaitsAnswer);
+    }
+
+    /// <summary>A resumed turn stops at its own end, as a prompted one does.</summary>
+    [Fact]
+    public void A_resumed_turn_stops_at_its_own_end()
+    {
+        Conversation conversation = Of(
+            new UserPrompt(Sent, "Liste"),
+            new TurnEnd(Sent.AddSeconds(5), TimeSpan.FromSeconds(5), false),
+            new AssistantMessage(Sent.AddMinutes(20), [new AssistantText("Rapport reçu")], 70),
+            new TurnEnd(Sent.AddMinutes(21), TimeSpan.FromMinutes(1), false));
+
+        Assert.Null(TurnActivity.Of(conversation, Sent.AddMinutes(22)));
+    }
+
+    /// <summary>After an end, a notice with no reply from Claude starts no turn.</summary>
+    [Fact]
+    public void A_notice_alone_after_an_end_starts_no_turn()
+    {
+        Conversation conversation = Of(
+            new UserPrompt(Sent, "Liste"),
+            new TurnEnd(Sent.AddSeconds(5), TimeSpan.FromSeconds(5), false),
+            new Notice(Sent.AddMinutes(20), "Compacté"));
+
+        Assert.Null(TurnActivity.Of(conversation, Sent.AddMinutes(20)));
+    }
+
+    /// <summary>A resumed turn long silent with no tool awaited is taken as over, as a prompted one is.</summary>
+    [Fact]
+    public void A_silent_resumed_turn_with_no_tool_awaited_is_over()
+    {
+        Conversation conversation = Of(
+            new UserPrompt(Sent, "Liste"),
+            new TurnEnd(Sent.AddSeconds(5), TimeSpan.FromSeconds(5), false),
+            new AssistantMessage(Sent.AddMinutes(20), [new AssistantText("Je regarde")], 70)) with
+        { LastWrite = Sent.AddMinutes(20) };
+
+        Assert.Null(TurnActivity.Of(conversation, Sent.AddMinutes(20) + TurnActivity.StaleAfter + TimeSpan.FromSeconds(1)));
+    }
+
+    /// <summary>A message waiting in Claude Code's queue is held, until the queue has been left untouched too long.</summary>
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public void A_queued_message_is_held_until_the_queue_goes_stale(int secondsPastStale, bool held)
+    {
+        Conversation queued = Of(new UserPrompt(Sent, "Liste")) with { QueuedSince = Sent.AddMinutes(1) };
+        DateTimeOffset now = Sent.AddMinutes(1) + TurnActivity.StaleAfter + TimeSpan.FromSeconds(secondsPastStale);
+
+        bool holds = TurnActivity.HoldsQueuedMessage(queued, now);
+
+        Assert.Equal(held, holds);
+    }
+
+    /// <summary>Without a queued message, or without a conversation, nothing is held.</summary>
+    [Fact]
+    public void Nothing_is_held_without_a_queued_message()
+    {
+        Conversation idle = Of(new UserPrompt(Sent, "Liste"));
+
+        bool holds = TurnActivity.HoldsQueuedMessage(idle, Sent) || TurnActivity.HoldsQueuedMessage(null, Sent);
+
+        Assert.False(holds);
+    }
+
     private static Conversation Of(params ConversationEntry[] entries)
     {
         return new Conversation(Session, entries, []);

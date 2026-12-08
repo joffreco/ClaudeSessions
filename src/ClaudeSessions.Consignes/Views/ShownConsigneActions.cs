@@ -10,7 +10,7 @@ namespace ClaudeSessions.Consignes.Views;
 /// <param name="controller">What keeps the reading state and reaches the session.</param>
 /// <param name="key">The consigne shown.</param>
 /// <param name="owner">The window that owns the messages.</param>
-internal sealed class ShownConsigneActions(BoardController controller, ConsigneKey key, Window owner) : IMarkdownActions
+internal sealed class ShownConsigneActions(BoardController controller, ConsigneKey key, Window owner) : IFoldingActions
 {
     private const string Title = "Consignes";
 
@@ -28,6 +28,18 @@ internal sealed class ShownConsigneActions(BoardController controller, ConsigneK
             return false;
         }
         return Succeeded(controller.Tick(key, index, ticked, item.Callback ? item.Text : null), "La session n'a pas pu être prévenue : la case reste décochée.");
+    }
+
+    /// <inheritdoc/>
+    public bool IsFolded(string heading, bool byDefault)
+    {
+        return controller.IsFolded(key, heading, byDefault);
+    }
+
+    /// <inheritdoc/>
+    public void SetFolded(string heading, bool folded, bool byDefault)
+    {
+        controller.SetFolded(key, heading, folded, byDefault);
     }
 
     /// <inheritdoc/>

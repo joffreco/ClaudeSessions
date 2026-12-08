@@ -6,7 +6,6 @@ using ClaudeSessions.Core.Application;
 using ClaudeSessions.Core.Application.Dto;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Tests.Fakes;
-using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace ClaudeSessions.Tests.Core.Application;
@@ -14,18 +13,16 @@ namespace ClaudeSessions.Tests.Core.Application;
 /// <summary>Use cases: windows and tabs closed and reopened, sessions followed, ordered shutdown.</summary>
 public sealed class WorkspaceServiceTests
 {
-    private const string DefaultCwd = "/home/joff/Sources";
-
     /// <summary>A first start, with nothing saved, opens one window with one tab in the default directory.</summary>
     [Fact]
     public void Opens_a_new_window_when_none_is_saved()
     {
-        Harness harness = new(Workspace.Empty());
+        WorkspaceHarness harness = new(Workspace.Empty());
 
         IReadOnlyList<SessionWindow> shown = harness.Service.Load();
 
         SessionWindow window = Assert.Single(shown);
-        Assert.Equal(DefaultCwd, Assert.Single(window.Tabs).Cwd);
+        Assert.Equal(WorkspaceHarness.DefaultCwd, Assert.Single(window.Tabs).Cwd);
         Assert.Equal(1, harness.Store.SaveCount);
     }
 
@@ -35,7 +32,7 @@ public sealed class WorkspaceServiceTests
     {
         SessionWindow open = TestData.Window(WindowStatus.Open, TestData.Tab());
         SessionWindow closed = TestData.Window(WindowStatus.Closed, TestData.Tab());
-        Harness harness = new(new Workspace([open, closed], []));
+        WorkspaceHarness harness = new(new Workspace([open, closed], []));
 
         IReadOnlyList<SessionWindow> shown = harness.Service.Load();
 
@@ -47,7 +44,7 @@ public sealed class WorkspaceServiceTests
     public void Opens_a_new_window_when_every_saved_window_is_closed()
     {
         SessionWindow closed = TestData.Window(WindowStatus.Closed, TestData.Tab());
-        Harness harness = new(new Workspace([closed], []));
+        WorkspaceHarness harness = new(new Workspace([closed], []));
 
         IReadOnlyList<SessionWindow> shown = harness.Service.Load();
 
@@ -60,7 +57,7 @@ public sealed class WorkspaceServiceTests
     public void Adds_a_new_selected_tab()
     {
         SessionWindow window = TestData.Window(WindowStatus.Open, TestData.Tab());
-        Harness harness = Harness.Loaded(window);
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(window);
 
         SessionTab tab = harness.Service.NewTab(window.Id, "/home/joff/Sources/comutils");
 
@@ -76,7 +73,7 @@ public sealed class WorkspaceServiceTests
         SessionTab first = TestData.Tab();
         SessionTab second = TestData.Tab();
         SessionWindow window = TestData.Window(WindowStatus.Open, first, second);
-        Harness harness = Harness.Loaded(window);
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(window);
 
         bool moved = harness.Service.MoveTab(window.Id, first.Id, 1);
 
@@ -91,7 +88,7 @@ public sealed class WorkspaceServiceTests
     {
         SessionTab first = TestData.Tab();
         SessionWindow window = TestData.Window(WindowStatus.Open, first, TestData.Tab());
-        Harness harness = Harness.Loaded(window);
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(window);
 
         bool moved = harness.Service.MoveTab(window.Id, first.Id, 0);
 
@@ -105,7 +102,7 @@ public sealed class WorkspaceServiceTests
     {
         SessionWindow closing = TestData.Window(WindowStatus.Open, TestData.Tab());
         SessionWindow other = TestData.Window(WindowStatus.Open, TestData.Tab());
-        Harness harness = Harness.Loaded(closing, other);
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(closing, other);
 
         WindowCloseOutcome outcome = harness.Service.CloseWindow(closing.Id);
 
@@ -120,7 +117,7 @@ public sealed class WorkspaceServiceTests
     {
         SessionWindow last = TestData.Window(WindowStatus.Open, TestData.Tab());
         SessionWindow closed = TestData.Window(WindowStatus.Closed, TestData.Tab());
-        Harness harness = Harness.Loaded(last, closed);
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(last, closed);
 
         WindowCloseOutcome outcome = harness.Service.CloseWindow(last.Id);
 
@@ -134,7 +131,7 @@ public sealed class WorkspaceServiceTests
     {
         SessionWindow empty = TestData.Window(WindowStatus.Open);
         SessionWindow other = TestData.Window(WindowStatus.Open, TestData.Tab());
-        Harness harness = Harness.Loaded(empty, other);
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(empty, other);
 
         WindowCloseOutcome outcome = harness.Service.CloseWindow(empty.Id);
 
@@ -148,7 +145,7 @@ public sealed class WorkspaceServiceTests
     {
         SessionWindow first = TestData.Window(WindowStatus.Open, TestData.Tab());
         SessionWindow second = TestData.Window(WindowStatus.Open, TestData.Tab());
-        Harness harness = Harness.Loaded(first, second);
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(first, second);
         harness.Service.BeginShutdown();
 
         WindowCloseOutcome outcome = harness.Service.CloseWindow(first.Id);
@@ -164,7 +161,7 @@ public sealed class WorkspaceServiceTests
     {
         SessionTab tab = TestData.Tab();
         SessionWindow window = TestData.Window(WindowStatus.Open, tab, TestData.Tab());
-        Harness harness = Harness.Loaded(window);
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(window);
 
         TabExitOutcome outcome = harness.Service.OnTabExited(window.Id, tab.Id, 0);
 
@@ -179,7 +176,7 @@ public sealed class WorkspaceServiceTests
     {
         SessionTab tab = TestData.Tab();
         SessionWindow window = TestData.Window(WindowStatus.Open, tab);
-        Harness harness = Harness.Loaded(window);
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(window);
 
         TabExitOutcome outcome = harness.Service.OnTabExited(window.Id, tab.Id, 1);
 
@@ -193,7 +190,7 @@ public sealed class WorkspaceServiceTests
     {
         SessionTab tab = TestData.Tab();
         SessionWindow window = TestData.Window(WindowStatus.Open, tab);
-        Harness harness = Harness.Loaded(window);
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(window);
         harness.Service.BeginShutdown();
 
         TabExitOutcome outcome = harness.Service.OnTabExited(window.Id, tab.Id, 0);
@@ -207,7 +204,7 @@ public sealed class WorkspaceServiceTests
     public void Ignores_the_exit_of_a_tab_already_gone()
     {
         SessionWindow window = TestData.Window(WindowStatus.Open, TestData.Tab());
-        Harness harness = Harness.Loaded(window);
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(window);
 
         TabExitOutcome outcome = harness.Service.OnTabExited(window.Id, TestData.Tab().Id, 0);
 
@@ -220,7 +217,7 @@ public sealed class WorkspaceServiceTests
     {
         SessionTab[] tabs = Enumerable.Range(0, Workspace.ClosedTabCapacity + 1).Select(_ => TestData.Tab()).ToArray();
         SessionWindow window = TestData.Window(WindowStatus.Open, tabs);
-        Harness harness = Harness.Loaded(window);
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(window);
 
         foreach (SessionTab tab in tabs)
         {
@@ -236,7 +233,7 @@ public sealed class WorkspaceServiceTests
     {
         SessionTab tab = TestData.Tab();
         SessionWindow window = TestData.Window(WindowStatus.Open, tab, TestData.Tab());
-        Harness harness = Harness.Loaded(window);
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(window);
         harness.Service.CloseTab(window.Id, tab.Id);
 
         SessionTab? reopened = harness.Service.ReopenClosedTab(window.Id);
@@ -250,7 +247,7 @@ public sealed class WorkspaceServiceTests
     public void Reopens_nothing_when_no_tab_was_closed()
     {
         SessionWindow window = TestData.Window(WindowStatus.Open, TestData.Tab());
-        Harness harness = Harness.Loaded(window);
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(window);
 
         SessionTab? reopened = harness.Service.ReopenClosedTab(window.Id);
 
@@ -264,7 +261,7 @@ public sealed class WorkspaceServiceTests
         SessionTab first = TestData.Tab();
         SessionTab second = TestData.Tab();
         SessionWindow closed = TestData.Window(WindowStatus.Closed, first, second);
-        Harness harness = Harness.Loaded(TestData.Window(WindowStatus.Open, TestData.Tab()), closed);
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(TestData.Window(WindowStatus.Open, TestData.Tab()), closed);
 
         SessionWindow reopened = harness.Service.ReopenWindow(closed.Id);
 
@@ -279,7 +276,7 @@ public sealed class WorkspaceServiceTests
         SessionTab first = TestData.Tab();
         SessionTab second = TestData.Tab();
         SessionWindow closed = TestData.Window(WindowStatus.Closed, first, second);
-        Harness harness = Harness.Loaded(TestData.Window(WindowStatus.Open, TestData.Tab()), closed);
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(TestData.Window(WindowStatus.Open, TestData.Tab()), closed);
 
         harness.Service.ForgetWindow(closed.Id);
 
@@ -293,7 +290,7 @@ public sealed class WorkspaceServiceTests
     {
         SessionTab tab = TestData.Tab(title: "old");
         SessionId previous = tab.SessionId;
-        Harness harness = Harness.Loaded(TestData.Window(WindowStatus.Open, tab));
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(TestData.Window(WindowStatus.Open, tab));
 
         harness.Service.RenewSession(tab.Id);
 
@@ -306,7 +303,7 @@ public sealed class WorkspaceServiceTests
     public void Builds_the_launch_request_of_a_tab()
     {
         SessionTab tab = TestData.Tab("/home/joff/Sources/ck-widget");
-        Harness harness = Harness.Loaded(TestData.Window(WindowStatus.Open, tab));
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(TestData.Window(WindowStatus.Open, tab));
 
         TabLaunchRequest request = harness.Service.LaunchRequestFor(tab.Id);
 
@@ -317,7 +314,7 @@ public sealed class WorkspaceServiceTests
     [Fact]
     public void Refuses_a_launch_request_for_an_unknown_tab()
     {
-        Harness harness = Harness.Loaded(TestData.Window(WindowStatus.Open, TestData.Tab()));
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(TestData.Window(WindowStatus.Open, TestData.Tab()));
 
         Assert.Throws<InvalidOperationException>(() => harness.Service.LaunchRequestFor(TestData.Tab().Id));
     }
@@ -327,7 +324,7 @@ public sealed class WorkspaceServiceTests
     public async Task Follows_a_session_change_recorded_by_the_hook()
     {
         SessionTab tab = TestData.Tab();
-        Harness harness = Harness.Loaded(TestData.Window(WindowStatus.Open, tab));
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(TestData.Window(WindowStatus.Open, tab));
         SessionId cleared = new(Guid.NewGuid());
         harness.Source.Answer(tab.Id, cleared);
 
@@ -342,7 +339,7 @@ public sealed class WorkspaceServiceTests
     {
         SessionTab tab = TestData.Tab();
         SessionId known = tab.SessionId;
-        Harness harness = Harness.Loaded(TestData.Window(WindowStatus.Open, tab));
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(TestData.Window(WindowStatus.Open, tab));
         harness.Source.Fail(tab.Id);
 
         await harness.Service.SynchronizeAsync([tab.Id]);
@@ -354,7 +351,7 @@ public sealed class WorkspaceServiceTests
     [Fact]
     public void Skips_ordinary_saves_during_the_shutdown()
     {
-        Harness harness = Harness.Loaded(TestData.Window(WindowStatus.Open, TestData.Tab()));
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(TestData.Window(WindowStatus.Open, TestData.Tab()));
         harness.Service.BeginShutdown();
 
         harness.Service.Save();
@@ -366,7 +363,7 @@ public sealed class WorkspaceServiceTests
     [Fact]
     public void Saves_only_once_at_the_end()
     {
-        Harness harness = Harness.Loaded(TestData.Window(WindowStatus.Open, TestData.Tab()));
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(TestData.Window(WindowStatus.Open, TestData.Tab()));
         harness.Service.BeginShutdown();
 
         harness.Service.SaveFinal();
@@ -380,7 +377,7 @@ public sealed class WorkspaceServiceTests
     public void Ignores_window_moves_during_the_shutdown()
     {
         SessionWindow window = TestData.Window(WindowStatus.Open, TestData.Tab());
-        Harness harness = Harness.Loaded(window);
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(window);
         harness.Service.BeginShutdown();
 
         harness.Service.UpdateBounds(window.Id, new WindowBounds(0, 0, 10, 10, false));
@@ -388,12 +385,69 @@ public sealed class WorkspaceServiceTests
         Assert.Equal(WindowBounds.Default, window.Bounds);
     }
 
+    /// <summary>Naming an open window keeps the name and saves at once, so that Conversations shows it.</summary>
+    [Fact]
+    public void Names_an_open_window_and_saves_at_once()
+    {
+        SessionWindow window = TestData.Window(WindowStatus.Open, TestData.Tab());
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(window);
+
+        bool renamed = harness.Service.RenameWindow(window.Id, "Safety plan");
+
+        Assert.True(renamed);
+        Assert.Equal("Safety plan", harness.Store.Saved.Windows.Single(saved => saved.Id == window.Id).Name);
+        Assert.Equal(1, harness.Store.SaveCount);
+    }
+
+    /// <summary>An empty name takes the name away, so the window shows its number again.</summary>
+    [Fact]
+    public void Takes_the_name_away_with_an_empty_one()
+    {
+        SessionWindow window = TestData.Window(WindowStatus.Open, TestData.Tab());
+        window.Rename("widget master");
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(window);
+
+        harness.Service.RenameWindow(window.Id, "");
+
+        Assert.Null(harness.Store.Saved.Windows.Single(saved => saved.Id == window.Id).Name);
+    }
+
+    /// <summary>A window that does not exist, or is closed, is not named and nothing is saved.</summary>
+    [Fact]
+    public void Names_no_unknown_or_closed_window()
+    {
+        SessionWindow open = TestData.Window(WindowStatus.Open, TestData.Tab());
+        SessionWindow closed = TestData.Window(WindowStatus.Closed, TestData.Tab());
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(open, closed);
+
+        bool unknown = harness.Service.RenameWindow(new WindowId(Guid.NewGuid()), "x");
+        bool shut = harness.Service.RenameWindow(closed.Id, "x");
+
+        Assert.False(unknown);
+        Assert.False(shut);
+        Assert.Null(closed.Name);
+        Assert.Equal(0, harness.Store.SaveCount);
+    }
+
+    /// <summary>During the shutdown, a rename is kept in memory but not saved, as every other change.</summary>
+    [Fact]
+    public void Saves_no_rename_during_the_shutdown()
+    {
+        SessionWindow window = TestData.Window(WindowStatus.Open, TestData.Tab());
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(window);
+        harness.Service.BeginShutdown();
+
+        harness.Service.RenameWindow(window.Id, "Safety plan");
+
+        Assert.Equal(0, harness.Store.SaveCount);
+    }
+
     /// <summary>A title for a tab that no longer exists is ignored.</summary>
     [Fact]
     public void Ignores_a_title_for_an_unknown_tab()
     {
         SessionTab tab = TestData.Tab();
-        Harness harness = Harness.Loaded(TestData.Window(WindowStatus.Open, tab));
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(TestData.Window(WindowStatus.Open, tab));
 
         harness.Service.UpdateTitle(TestData.Tab().Id, "stray");
 
@@ -401,44 +455,4 @@ public sealed class WorkspaceServiceTests
     }
 
     // category N/A: malicious — inputs come from the application's own objects; hostile file contents are tested in the adapters.
-
-    /// <summary>A service wired to in-memory fakes.</summary>
-    private sealed class Harness
-    {
-        /// <summary>Creates the harness around a saved workspace.</summary>
-        /// <param name="saved">The workspace the store returns.</param>
-        public Harness(Workspace saved)
-        {
-            Store = new InMemoryWorkspaceStore(saved);
-            Source = new FakeTabSessionSource();
-            FakeTimeProvider clock = new(TestData.Now);
-            Service = new WorkspaceService(
-                Store,
-                Source,
-                new SessionSynchronizer(Source, clock, SessionSynchronizer.DefaultTimeout),
-                new SequentialIdGenerator(),
-                clock,
-                DefaultCwd);
-        }
-
-        /// <summary>The store.</summary>
-        public InMemoryWorkspaceStore Store { get; }
-
-        /// <summary>The session source.</summary>
-        public FakeTabSessionSource Source { get; }
-
-        /// <summary>The service under test.</summary>
-        public WorkspaceService Service { get; }
-
-        /// <summary>Creates a harness whose service has loaded the given windows, with the save counter reset.</summary>
-        /// <param name="windows">The saved windows; at least one is open.</param>
-        /// <returns>The harness.</returns>
-        public static Harness Loaded(params SessionWindow[] windows)
-        {
-            Harness harness = new(new Workspace(windows, []));
-            harness.Service.Load();
-            harness.Store.ResetCount();
-            return harness;
-        }
-    }
 }

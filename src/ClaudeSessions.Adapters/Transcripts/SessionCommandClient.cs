@@ -24,6 +24,9 @@ public abstract class SessionCommandClient : ISessionCommands
     public Task<WindowOutcome> OpenTabAsync(WindowId windowId) => SendWindowAsync(SessionCommandProtocol.Tab(windowId));
 
     /// <inheritdoc />
+    public Task<WindowOutcome> RenameWindowAsync(WindowId windowId, string? name) => SendWindowAsync(SessionCommandProtocol.Rename(windowId, name));
+
+    /// <inheritdoc />
     public Task<WindowOutcome> UpdateAsync() => SendWindowAsync(SessionCommandProtocol.Update());
 
     /// <inheritdoc />

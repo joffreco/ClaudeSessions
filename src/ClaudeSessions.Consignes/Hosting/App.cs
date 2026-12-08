@@ -25,10 +25,9 @@ internal sealed class App : Application
     [STAThread]
     public static int Main(string[] args)
     {
-        int check = Array.IndexOf(args, InstallCheck.Argument);
-        if (check >= 0)
+        if (LaunchCheck.IsRequested(args))
         {
-            return InstallCheck.Run(args.Length > check + 1 ? args[check + 1] : AppContext.BaseDirectory);
+            return InstallCheck.Run(AppContext.BaseDirectory, Console.Error);
         }
         SingleInstanceGate? gate = SingleInstanceGate.TryAcquire(SingleInstanceGate.Consignes);
         if (gate is null)

@@ -11,6 +11,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Shell;
 using System.Windows.Threading;
 using ClaudeSessions.Adapters;
+using ClaudeSessions.Core.Application;
 using ClaudeSessions.Core.Application.Dto;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Transcripts.Domain;
@@ -21,8 +22,8 @@ namespace ClaudeSessions.Windows.Views;
 
 /// <summary>
 /// A window of the application: a strip of tabs, a banner for a failed session, and one terminal
-/// per tab, only the selected one visible. A tab starts its session the first time it is shown; a
-/// tab put to sleep starts it again when clicked or woken from its placeholder.
+/// per tab, only the selected one visible. It shows what the lifecycle service reports: a tab shown
+/// asks the service to run, and a tab put to sleep shows a placeholder until it is shown or woken.
 /// </summary>
 internal sealed class SessionWindowView : Window
 {
@@ -30,15 +31,14 @@ internal sealed class SessionWindowView : Window
 
     /// <summary>How long a session must stay idle before the taskbar badge shows: at the end of a turn, its title goes back and forth between the idle mark and the spinner.</summary>
     private static readonly TimeSpan BadgeDelay = TimeSpan.FromSeconds(1.5);
+    private static readonly TimeSpan WakeDelay = TimeSpan.FromMilliseconds(400);
     private static readonly int?[] WheelLineChoices = [1, 3, 5, 10, null];
     private static readonly int?[] SleepHourChoices = [1, 2, 4, 8, 24, null];
     private static readonly Uri IconUri = new("pack://application:,,,/Assets/ClaudeSessions.ico");
 
     private readonly WindowCoordinator _coordinator;
+    private readonly TabLifecycleService _lifecycle;
     private readonly Dictionary<TabId, TabTerminal> _terminals = [];
-    private readonly Dictionary<TabId, int> _failures = [];
-    private readonly Dictionary<TabId, SessionTitle> _statuses = [];
-    private readonly AttentionTracker _attention = new();
     private readonly StackPanel _tabStrip = new() { Orientation = Orientation.Horizontal };
     private readonly Grid _terminalHost = new();
     private readonly Border _banner = new() { Background = ChromePalette.Banner, Padding = new Thickness(10, 6, 10, 6), Visibility = Visibility.Collapsed };
@@ -57,6 +57,7 @@ internal sealed class SessionWindowView : Window
     };
     private bool _closeAllowed;
     private readonly DispatcherTimer _badgeDelay = new() { Interval = BadgeDelay };
+    private readonly DispatcherTimer _wakeDelay = new() { Interval = WakeDelay };
     private readonly TaskbarItemInfo _taskbarItem = new();
 
     /// <summary>Creates the view of a window; its terminals start when their tab is shown.</summary>
@@ -65,6 +66,7 @@ internal sealed class SessionWindowView : Window
     public SessionWindowView(WindowCoordinator coordinator, SessionWindow model)
     {
         _coordinator = coordinator;
+        _lifecycle = coordinator.Lifecycle;
         Model = model;
         _dragger = new TabDragger(_tabStrip, (tabId, index) => _coordinator.MoveTab(this, tabId, index), tabId => _coordinator.SelectTab(this, tabId));
         Background = ChromePalette.Chrome;
@@ -80,6 +82,7 @@ internal sealed class SessionWindowView : Window
         }
         TaskbarItemInfo = _taskbarItem;
         _badgeDelay.Tick += (_, _) => ShowBadgeIfStillWaiting();
+        _wakeDelay.Tick += (_, _) => WakeSelectedTab();
         Loaded += (_, _) => Refresh();
         LocationChanged += (_, _) => ReportBounds();
         SizeChanged += (_, _) => ReportBounds();
@@ -92,67 +95,42 @@ internal sealed class SessionWindowView : Window
     /// <summary>The window it shows.</summary>
     public SessionWindow Model { get; }
 
-    /// <summary>Tabs whose session process runs right now.</summary>
-    public IEnumerable<TabId> RunningTabIds => _terminals.Where(pair => pair.Value.IsRunning).Select(pair => pair.Key);
-
-    /// <summary>Running tabs, as the idle suspension needs to judge them.</summary>
-    /// <returns>One candidate per running tab.</returns>
-    public IReadOnlyList<IdleCandidate> SleepCandidates()
-    {
-        return Model.Tabs
-            .Where(tab => _terminals.TryGetValue(tab.Id, out TabTerminal? terminal) && terminal.IsRunning)
-            .Select(tab => new IdleCandidate(tab.Id, tab.SessionId, WaitsForUser(tab.Id), IsOnScreen(tab.Id), _terminals[tab.Id].LastTouched))
-            .ToList();
-    }
-
-    /// <summary>Puts a tab to sleep, unless it changed since it was judged idle.</summary>
-    /// <param name="candidate">The tab as it was judged.</param>
-    public void SleepIfUnchanged(IdleCandidate candidate)
-    {
-        TabId tabId = candidate.TabId;
-        if (!_terminals.TryGetValue(tabId, out TabTerminal? terminal) || !terminal.IsRunning
-            || terminal.LastTouched != candidate.LastTouched || IsOnScreen(tabId) || !WaitsForUser(tabId))
-        {
-            return;
-        }
-        _statuses.Remove(tabId);
-        terminal.Sleep(new SleepingPanel(() => _coordinator.Relaunch(this, tabId)));
-        Refresh();
-    }
+    /// <summary>Tabs of the window whose session process runs right now.</summary>
+    public IEnumerable<TabId> RunningTabIds => Model.Tabs.Select(tab => tab.Id).Where(IsRunning).ToList();
 
     /// <summary>Tabs whose session does not run because they sleep or were never shown; a session that failed is left to its banner.</summary>
     /// <returns>The tabs to wake, in their order.</returns>
     public IReadOnlyList<TabId> TabsToWake()
     {
-        return Model.Tabs
-            .Where(tab => _terminals.TryGetValue(tab.Id, out TabTerminal? terminal) && (terminal.IsSleeping || !terminal.WasLaunched))
-            .Select(tab => tab.Id)
-            .ToList();
+        return Model.Tabs.Select(tab => tab.Id).Where(tabId => _lifecycle.StateOf(tabId) == TabRunState.Dormant).ToList();
     }
 
-    /// <summary>Tells whether a tab is asleep.</summary>
+    /// <summary>Tells how much of a tab of this window the user sees.</summary>
     /// <param name="tabId">The tab.</param>
-    /// <returns>True when the tab was put to sleep and not launched since.</returns>
-    public bool IsSleeping(TabId tabId)
+    /// <returns>OnScreen for the selected tab of the active window, Selected when the window is not active, else Hidden.</returns>
+    public TabVisibility VisibilityOf(TabId tabId)
     {
-        return _terminals.TryGetValue(tabId, out TabTerminal? terminal) && terminal.IsSleeping;
+        if (Model.SelectedTabId != tabId)
+        {
+            return TabVisibility.Hidden;
+        }
+        return IsActive ? TabVisibility.OnScreen : TabVisibility.Selected;
     }
 
     /// <summary>Titles of the running tabs whose session is working, by the spinner in their last title.</summary>
     public IEnumerable<string> BusyTabTitles => Model.Tabs
-        .Where(tab => _terminals.TryGetValue(tab.Id, out TabTerminal? terminal) && terminal.IsRunning
-            && _statuses.TryGetValue(tab.Id, out SessionTitle? status) && status.Status is not null && !status.IsIdle)
+        .Where(tab => IsRunning(tab.Id) && _lifecycle.Signals.IsWorking(tab.Id))
         .Select(tab => tab.DisplayTitle);
 
     /// <summary>The state of each tab as this window paints it, published for Conversations.</summary>
     public IEnumerable<KeyValuePair<TabId, TabState>> TabStates => Model.Tabs.Select(tab => KeyValuePair.Create(tab.Id, new TabState(
-        !_statuses.TryGetValue(tab.Id, out SessionTitle? status) || status.Status is null ? TabMark.None
+        _lifecycle.Signals.StatusOf(tab.Id) is not SessionTitle status || status.Status is null ? TabMark.None
             : status.IsIdle ? TabMark.Idle
             : TabMark.Working,
-        _attention.AttentionOf(tab.Id))));
+        _lifecycle.Signals.AttentionOf(tab.Id))));
 
     /// <summary>The tabs of the window, as the quick switcher lists them.</summary>
-    public IEnumerable<TabSwitchEntry> SwitchEntries => Model.Tabs.Select(tab => new TabSwitchEntry(tab.Id, tab.DisplayTitle, tab.Cwd, _attention.AttentionOf(tab.Id)));
+    public IEnumerable<TabSwitchEntry> SwitchEntries => Model.Tabs.Select(tab => new TabSwitchEntry(tab.Id, tab.DisplayTitle, tab.Cwd, _lifecycle.Signals.AttentionOf(tab.Id)));
 
     /// <summary>Sends typed text to the session of the selected tab.</summary>
     /// <param name="text">The text.</param>
@@ -171,11 +149,11 @@ internal sealed class SessionWindowView : Window
         switch (command)
         {
             case AppCommand.ResumeFailed:
-                if (selected is not TabId failed || !_failures.ContainsKey(failed))
+                if (selected is not TabId failed || _lifecycle.StateOf(failed) != TabRunState.Failed)
                 {
                     return false;
                 }
-                _coordinator.Relaunch(this, failed);
+                _coordinator.Resume(failed);
                 return true;
             case AppCommand.NewTab:
                 _coordinator.NewTab(this, SelectedCwd());
@@ -198,10 +176,18 @@ internal sealed class SessionWindowView : Window
             case AppCommand.NextTab:
             case AppCommand.PreviousTab:
                 Model.SelectNeighbour(command == AppCommand.NextTab ? 1 : -1);
-                Refresh();
+                RefreshDisplay();
+                _wakeDelay.Stop();
+                _wakeDelay.Start();
                 return true;
             case AppCommand.SwitchTab:
                 _coordinator.OpenTabSwitcher(this);
+                return true;
+            case AppCommand.ToggleSleep:
+                if (selected is TabId toggled)
+                {
+                    ToggleSleep(toggled);
+                }
                 return true;
             case AppCommand.Copy:
                 SelectedTerminal()?.CopySelection();
@@ -227,7 +213,7 @@ internal sealed class SessionWindowView : Window
         Refresh();
     }
 
-    /// <summary>Drops the terminal of a tab removed from the model.</summary>
+    /// <summary>Drops the terminal of a tab removed from the model; the coordinator already stopped following it.</summary>
     /// <param name="tabId">The tab.</param>
     public void DropTab(TabId tabId)
     {
@@ -236,46 +222,32 @@ internal sealed class SessionWindowView : Window
             terminal.Kill();
             _terminalHost.Children.Remove(terminal);
         }
-        _failures.Remove(tabId);
-        _statuses.Remove(tabId);
-        _attention.Forget(tabId);
         Refresh();
     }
 
-    /// <summary>Starts, or starts again, the session of a tab.</summary>
+    /// <summary>
+    /// Shows a change of the run of a tab: the placeholder of a tab put to sleep, the banner of a failed
+    /// one. Starts nothing, so that a tab put to sleep while shown stays asleep until shown again.
+    /// </summary>
     /// <param name="tabId">The tab.</param>
-    /// <param name="commandLine">Command line of its process.</param>
-    public void LaunchTab(TabId tabId, string commandLine)
+    public void ShowRun(TabId tabId)
     {
-        _failures.Remove(tabId);
-        _statuses.Remove(tabId);
-        _attention.Forget(tabId);
-        _terminals[tabId].Launch(commandLine);
-        Refresh();
-    }
-
-    /// <summary>Shows the banner of a tab whose session failed.</summary>
-    /// <param name="tabId">The tab.</param>
-    /// <param name="exitCode">Exit code of its process.</param>
-    public void ShowFailure(TabId tabId, int exitCode)
-    {
-        _failures[tabId] = exitCode;
-        _statuses.Remove(tabId);
-        _attention.Forget(tabId);
-        Refresh();
+        DormancyReason reason = _lifecycle.ReasonOf(tabId);
+        if (_terminals.TryGetValue(tabId, out TabTerminal? terminal) && _lifecycle.StateOf(tabId) == TabRunState.Dormant && SleepingPanel.Explains(reason))
+        {
+            terminal.ShowPlaceholder(new SleepingPanel(reason, () => _coordinator.Resume(tabId)));
+        }
+        RefreshDisplay();
     }
 
     /// <summary>
     /// Shows the state mark the session of a tab put in its last title. A session that finishes working
     /// while nobody watches it colors its tab, and badges the taskbar button when the window is not active.
     /// </summary>
-    /// <param name="tabId">The tab.</param>
-    /// <param name="title">Its last title.</param>
-    public void ShowStatus(TabId tabId, SessionTitle title)
+    /// <param name="finishedUnwatched">True when the session just finished working while nobody watched it.</param>
+    public void ShowStatus(bool finishedUnwatched)
     {
-        _statuses[tabId] = title;
-        bool watched = tabId == Model.SelectedTabId && IsActive;
-        if (_attention.Observe(tabId, title, watched) && !IsActive)
+        if (finishedUnwatched && !IsActive)
         {
             _badgeDelay.Stop();
             _badgeDelay.Start();
@@ -287,15 +259,22 @@ internal sealed class SessionWindowView : Window
     /// Signals that the session of a tab asks for an approval: its tab turns orange and, when the window
     /// is not active, the taskbar button gets an orange badge at once, since the session is stuck meanwhile.
     /// </summary>
-    /// <param name="tabId">The tab.</param>
-    public void ShowApprovalRequest(TabId tabId)
+    /// <param name="newlyWaiting">True when the tab now waits for an approval nobody saw being asked.</param>
+    public void ShowApprovalRequest(bool newlyWaiting)
     {
-        bool watched = tabId == Model.SelectedTabId && IsActive;
-        if (_attention.RequestApproval(tabId, watched) && !IsActive)
+        if (newlyWaiting && !IsActive)
         {
             ShowBadgeIfStillWaiting();
         }
         RefreshChrome();
+    }
+
+    /// <summary>Tells whether the user sees a tab right now: the selected tab of the active window.</summary>
+    /// <param name="tabId">The tab.</param>
+    /// <returns>True when the tab is on screen.</returns>
+    public bool IsWatched(TabId tabId)
+    {
+        return VisibilityOf(tabId) == TabVisibility.OnScreen;
     }
 
     /// <summary>
@@ -304,7 +283,7 @@ internal sealed class SessionWindowView : Window
     /// <param name="tabId">The tab, which this window holds.</param>
     public void MarkSeenElsewhere(TabId tabId)
     {
-        if (_attention.Seen(tabId))
+        if (_lifecycle.Signals.Seen(tabId))
         {
             RefreshChrome();
         }
@@ -342,7 +321,7 @@ internal sealed class SessionWindowView : Window
         {
             return PromptOutcome.NoSuchTab;
         }
-        if (key == SessionKey.ClearField && _statuses.TryGetValue(tabId, out SessionTitle? title) && !title.IsIdle)
+        if (key == SessionKey.ClearField && _lifecycle.Signals.StatusOf(tabId) is SessionTitle title && !title.IsIdle)
         {
             return PromptOutcome.Busy;
         }
@@ -382,8 +361,18 @@ internal sealed class SessionWindowView : Window
         return _terminals.TryGetValue(tabId, out TabTerminal? terminal) ? terminal.RewindAsync(prompt, steps, mode) : Task.FromResult(RewindOutcome.NoSuchTab);
     }
 
-    /// <summary>Redraws the tab strip and shows the selected terminal, starting its session if needed.</summary>
+    /// <summary>Redraws the tab strip and shows the selected terminal, which starts when it is dormant.</summary>
     public void Refresh()
+    {
+        RefreshDisplay();
+        if (Model.SelectedTabId is TabId shown && IsLoaded)
+        {
+            _lifecycle.EnsureRunning(shown);
+        }
+    }
+
+    /// <summary>Redraws the tab strip and shows the selected terminal, without starting anything.</summary>
+    public void RefreshDisplay()
     {
         RefreshChrome();
         TabId? selected = Model.SelectedTabId;
@@ -393,19 +382,10 @@ internal sealed class SessionWindowView : Window
             terminal.Visibility = tabId == selected ? Visibility.Visible : Visibility.Hidden;
         }
         UpdateBanner(selected);
-        if (selected is not TabId shown || !IsLoaded)
+        if (selected is TabId shown && IsLoaded && IsActive)
         {
-            return;
-        }
-        TabTerminal current = _terminals[shown];
-        if (!current.WasLaunched && !current.IsSleeping)
-        {
-            current.Launch(_coordinator.CommandLineFor(shown));
-        }
-        if (IsActive)
-        {
-            current.MarkSeen();
-            current.FocusTerminal();
+            _lifecycle.MarkSeen(shown);
+            _terminals[shown].FocusTerminal();
         }
     }
 
@@ -483,7 +463,7 @@ internal sealed class SessionWindowView : Window
         {
             return;
         }
-        if (_attention.Seen(selected))
+        if (_lifecycle.Signals.Seen(selected))
         {
             RebuildTabStrip();
         }
@@ -503,7 +483,9 @@ internal sealed class SessionWindowView : Window
         }
         if (!e.Cancel)
         {
+            _wakeDelay.Stop();
             KillAll();
+            _coordinator.OnWindowClosed(this);
         }
         base.OnClosing(e);
     }
@@ -532,8 +514,8 @@ internal sealed class SessionWindowView : Window
 
     private DockPanel BuildBannerContent()
     {
-        Button resume = BannerButton("Reprendre (Entrée)", tabId => _coordinator.Relaunch(this, tabId));
-        Button renew = BannerButton("Nouvelle session ici", tabId => _coordinator.RenewSession(this, tabId));
+        Button resume = BannerButton("Reprendre (Entrée)", _coordinator.Resume);
+        Button renew = BannerButton("Nouvelle session ici", _coordinator.RenewSession);
         Button close = BannerButton("Fermer (Ctrl+Maj+W)", tabId => _coordinator.CloseTab(this, tabId));
         StackPanel buttons = new() { Orientation = Orientation.Horizontal };
         buttons.Children.Add(resume);
@@ -585,7 +567,9 @@ internal sealed class SessionWindowView : Window
         menu.Items.Add(new Separator());
         menu.Items.Add(ClosedWindowsMenu());
         menu.Items.Add(WheelLinesMenu());
+        menu.Items.Add(SleepSelectedMenuItem());
         menu.Items.Add(SleepMenu());
+        menu.Items.Add(OutdatedSleepMenuItem());
         menu.Items.Add(MenuItem("Réveiller tous les onglets", "", _coordinator.WakeAll));
         menu.Items.Add(new Separator());
         menu.Items.Add(ConsignesMenuItem());
@@ -637,6 +621,66 @@ internal sealed class SessionWindowView : Window
             _coordinator.SetWheelLines);
     }
 
+    private MenuItem SleepSelectedMenuItem()
+    {
+        if (Model.SelectedTabId is TabId selected && _lifecycle.StateOf(selected) == TabRunState.Dormant)
+        {
+            return WakeMenuItem("Réveiller l'onglet", "Ctrl+Maj+S", selected);
+        }
+        return SleepMenuItem("Mettre l'onglet en veille", "Ctrl+Maj+S", Model.SelectedTabId);
+    }
+
+    private MenuItem SleepMenuItem(string header, string gesture, TabId? tabId)
+    {
+        MenuItem item = MenuItem(header, gesture, () =>
+        {
+            if (tabId is TabId target)
+            {
+                _lifecycle.Suspend(target, DormancyReason.Manual);
+            }
+        });
+        item.IsEnabled = tabId is TabId shown && _lifecycle.CanSuspend(shown, DormancyReason.Manual);
+        return item;
+    }
+
+    private MenuItem WakeMenuItem(string header, string gesture, TabId tabId)
+    {
+        MenuItem item = MenuItem(header, gesture, () => _lifecycle.EnsureRunning(tabId));
+        item.IsEnabled = _lifecycle.StateOf(tabId) == TabRunState.Dormant;
+        return item;
+    }
+
+    private MenuItem OutdatedSleepMenuItem()
+    {
+        MenuItem item = MenuItem("Veille des onglets d'une ancienne version", "", () => _coordinator.SetOutdatedSleep(!_coordinator.OutdatedSleepEnabled));
+        item.IsCheckable = true;
+        item.IsChecked = _coordinator.OutdatedSleepEnabled;
+        return item;
+    }
+
+    private void OpenTabMenu(Border header, TabId tabId)
+    {
+        ContextMenu menu = new() { PlacementTarget = header };
+        AppTheme.Dress(menu);
+        menu.Items.Add(_lifecycle.StateOf(tabId) == TabRunState.Dormant
+            ? WakeMenuItem("Réveiller", "", tabId)
+            : SleepMenuItem("Mettre en veille", "", tabId));
+        MenuItem others = MenuItem("Mettre en veille les autres onglets", "", () => _lifecycle.SuspendOthers(Model.Tabs.Select(tab => tab.Id), tabId));
+        others.IsEnabled = Model.Tabs.Any(tab => tab.Id != tabId && _lifecycle.CanSuspend(tab.Id, DormancyReason.Manual));
+        menu.Items.Add(others);
+        menu.IsOpen = true;
+    }
+
+    private void ToggleSleep(TabId tabId)
+    {
+        if (_lifecycle.StateOf(tabId) == TabRunState.Dormant)
+        {
+            _lifecycle.EnsureRunning(tabId);
+            return;
+        }
+        _lifecycle.Suspend(tabId, DormancyReason.Manual);
+    }
+
     private MenuItem SleepMenu()
     {
         return ChoiceMenu(
@@ -659,14 +703,9 @@ internal sealed class SessionWindowView : Window
         return parent;
     }
 
-    private bool WaitsForUser(TabId tabId)
+    private bool IsRunning(TabId tabId)
     {
-        return _statuses.TryGetValue(tabId, out SessionTitle? status) && status.IsIdle;
-    }
-
-    private bool IsOnScreen(TabId tabId)
-    {
-        return IsActive && Model.SelectedTabId == tabId;
+        return _lifecycle.StateOf(tabId) == TabRunState.Running;
     }
 
     private static MenuItem MenuItem(string header, string gesture, System.Action action)
@@ -678,10 +717,11 @@ internal sealed class SessionWindowView : Window
 
     private void AttachTerminal(SessionTab tab)
     {
-        TabTerminal terminal = _coordinator.CreateTerminal();
         TabId tabId = tab.Id;
+        TabTerminal terminal = _coordinator.CreateTerminal(tabId);
         terminal.TitleChanged += title => _coordinator.UpdateTitle(this, tabId, title);
         terminal.Exited += exitCode => _coordinator.OnTabExited(this, tabId, exitCode);
+        terminal.InputWritten += data => _lifecycle.OnInput(tabId, data);
         _terminals[tabId] = terminal;
         _terminalHost.Children.Add(terminal);
     }
@@ -716,10 +756,10 @@ internal sealed class SessionWindowView : Window
     private Border TabHeader(SessionTab tab)
     {
         TabId tabId = tab.Id;
-        string prefix = _failures.ContainsKey(tabId) ? "⚠ " : "";
+        string prefix = _lifecycle.StateOf(tabId) == TabRunState.Failed ? "⚠ " : "";
         StackPanel label = new() { Orientation = Orientation.Horizontal };
-        Brush text = tabId == Model.SelectedTabId ? ChromePalette.SelectedTabText : ChromePalette.Text;
-        if (_statuses.TryGetValue(tabId, out SessionTitle? status) && status.Status is string mark)
+        Brush text = TabText(tabId);
+        if (_lifecycle.Signals.StatusOf(tabId) is SessionTitle status && status.Status is string mark)
         {
             label.Children.Add(new TextBlock { Text = mark, Foreground = status.IsIdle ? ChromePalette.IdleMark : text, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center });
         }
@@ -744,7 +784,21 @@ internal sealed class SessionWindowView : Window
                 _coordinator.CloseTab(this, tabId);
             }
         };
+        header.MouseRightButtonUp += (_, e) =>
+        {
+            OpenTabMenu(header, tabId);
+            e.Handled = true;
+        };
         return header;
+    }
+
+    private SolidColorBrush TabText(TabId tabId)
+    {
+        if (_lifecycle.StateOf(tabId) == TabRunState.Dormant && SleepingPanel.Explains(_lifecycle.ReasonOf(tabId)))
+        {
+            return ChromePalette.DormantText;
+        }
+        return tabId == Model.SelectedTabId ? ChromePalette.SelectedTabText : ChromePalette.Text;
     }
 
     private SolidColorBrush TabBackground(TabId tabId)
@@ -753,7 +807,7 @@ internal sealed class SessionWindowView : Window
         {
             return ChromePalette.SelectedTab;
         }
-        return _attention.AttentionOf(tabId) switch
+        return _lifecycle.Signals.AttentionOf(tabId) switch
         {
             TabAttention.Approval => ChromePalette.ApprovalTab,
             TabAttention.Finished => ChromePalette.WaitingTab,
@@ -771,9 +825,9 @@ internal sealed class SessionWindowView : Window
         TabId? selected = Model.SelectedTabId;
         if (selected is TabId watched && IsActive)
         {
-            _attention.Seen(watched);
+            _lifecycle.Signals.Seen(watched);
         }
-        if (!Model.Tabs.Any(tab => _attention.IsWaiting(tab.Id)))
+        if (!Model.Tabs.Any(tab => _lifecycle.Signals.IsWaiting(tab.Id)))
         {
             ClearBadge();
         }
@@ -781,19 +835,28 @@ internal sealed class SessionWindowView : Window
         Title = "Claude — " + (selected is TabId id ? Model.FindTab(id)?.DisplayTitle : "");
     }
 
+    private void WakeSelectedTab()
+    {
+        _wakeDelay.Stop();
+        if (Model.SelectedTabId is TabId reached)
+        {
+            _lifecycle.EnsureRunning(reached);
+        }
+    }
+
     private void ShowBadgeIfStillWaiting()
     {
         _badgeDelay.Stop();
-        if (IsActive || !Model.Tabs.Any(tab => _attention.IsWaiting(tab.Id)))
+        if (IsActive || !Model.Tabs.Any(tab => _lifecycle.Signals.IsWaiting(tab.Id)))
         {
             return;
         }
-        _taskbarItem.Overlay = Model.Tabs.Any(tab => _attention.AttentionOf(tab.Id) == TabAttention.Approval) ? ChromePalette.ApprovalBadge : ChromePalette.WaitingBadge;
+        _taskbarItem.Overlay = Model.Tabs.Any(tab => _lifecycle.Signals.AttentionOf(tab.Id) == TabAttention.Approval) ? ChromePalette.ApprovalBadge : ChromePalette.WaitingBadge;
     }
 
     private void UpdateBanner(TabId? selected)
     {
-        if (selected is TabId tabId && _failures.TryGetValue(tabId, out int exitCode))
+        if (selected is TabId tabId && _lifecycle.StateOf(tabId) == TabRunState.Failed && _lifecycle.ExitCodeOf(tabId) is int exitCode)
         {
             _bannerText.Text = $"Session terminée (code {exitCode}). Si le dossier {Model.FindTab(tabId)?.Cwd} n'existe plus, choisis « Nouvelle session ici » ou ferme l'onglet.";
             _banner.Visibility = Visibility.Visible;

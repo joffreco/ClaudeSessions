@@ -249,6 +249,21 @@ public sealed class WorkspaceService
         }
     }
 
+    /// <summary>Names an open window, or takes its name away, and saves at once so that Conversations shows it.</summary>
+    /// <param name="windowId">The window.</param>
+    /// <param name="name">The name as typed; nothing but spaces takes the name away.</param>
+    /// <returns>False when no open window has this id.</returns>
+    public bool RenameWindow(WindowId windowId, string? name)
+    {
+        if (Workspace.FindWindow(windowId) is not SessionWindow { Status: WindowStatus.Open } window)
+        {
+            return false;
+        }
+        window.Rename(name);
+        Save();
+        return true;
+    }
+
     /// <summary>Records the title a session gave its tab; saved with the next save.</summary>
     /// <param name="tabId">The tab.</param>
     /// <param name="title">The title.</param>

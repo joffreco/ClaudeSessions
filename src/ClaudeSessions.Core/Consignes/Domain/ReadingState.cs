@@ -3,16 +3,17 @@ using System.Collections.Generic;
 
 namespace ClaudeSessions.Core.Consignes.Domain;
 
-/// <summary>What the user did with the consignes: which version of each was seen, which steps were ticked.</summary>
+/// <summary>What the user did with the consignes: which version of each was seen, which steps were ticked, which sections were folded.</summary>
 public sealed class ReadingState
 {
     private readonly Dictionary<string, DateTimeOffset> _seen;
     private readonly Dictionary<string, HashSet<int>> _ticked;
     private readonly Dictionary<string, Dictionary<string, string>> _results;
+    private readonly Dictionary<string, Dictionary<string, bool>> _folds;
 
     /// <summary>Creates an empty state.</summary>
     public ReadingState()
-        : this(new Dictionary<string, DateTimeOffset>(), new Dictionary<string, HashSet<int>>(), new Dictionary<string, Dictionary<string, string>>())
+        : this(new Dictionary<string, DateTimeOffset>(), new Dictionary<string, HashSet<int>>(), new Dictionary<string, Dictionary<string, string>>(), new Dictionary<string, Dictionary<string, bool>>())
     {
     }
 
@@ -20,11 +21,55 @@ public sealed class ReadingState
     /// <param name="seen">The update time seen for each consigne, by <see cref="ConsigneKey.Text"/>.</param>
     /// <param name="ticked">The ticked task indexes of each consigne, by <see cref="ConsigneKey.Text"/>.</param>
     /// <param name="results">The results sent from each consigne's fields, by <see cref="ConsigneKey.Text"/>, then by field name.</param>
-    public ReadingState(Dictionary<string, DateTimeOffset> seen, Dictionary<string, HashSet<int>> ticked, Dictionary<string, Dictionary<string, string>> results)
+    /// <param name="folds">The user's fold choices on each consigne's sections, by <see cref="ConsigneKey.Text"/>, then by heading text.</param>
+    public ReadingState(Dictionary<string, DateTimeOffset> seen, Dictionary<string, HashSet<int>> ticked, Dictionary<string, Dictionary<string, string>> results, Dictionary<string, Dictionary<string, bool>> folds)
     {
         _seen = seen;
         _ticked = ticked;
         _results = results;
+        _folds = folds;
+    }
+
+    /// <summary>Gets the user's fold choices on each consigne's sections, by heading text.</summary>
+    public IReadOnlyDictionary<string, Dictionary<string, bool>> Folds => _folds;
+
+    /// <summary>Tells whether a section of a consigne is folded: the user's choice when they made one, else the default.</summary>
+    /// <param name="key">The consigne.</param>
+    /// <param name="heading">The text of the section's heading.</param>
+    /// <param name="byDefault">Whether the section is folded by default now (marked folded, or every step ticked).</param>
+    /// <returns>True when folded.</returns>
+    public bool IsFolded(ConsigneKey key, string heading, bool byDefault)
+    {
+        return _folds.TryGetValue(key.Text, out Dictionary<string, bool>? choices) && choices.TryGetValue(heading, out bool folded) ? folded : byDefault;
+    }
+
+    /// <summary>
+    /// Records that the user folded or unfolded a section; a choice equal to the default is forgotten. A kept choice
+    /// always differs from the default it was made against, so it still holds when that default flips.
+    /// </summary>
+    /// <param name="key">The consigne.</param>
+    /// <param name="heading">The text of the section's heading.</param>
+    /// <param name="folded">The new state.</param>
+    /// <param name="byDefault">Whether the section is folded by default now.</param>
+    public void SetFolded(ConsigneKey key, string heading, bool folded, bool byDefault)
+    {
+        if (!_folds.TryGetValue(key.Text, out Dictionary<string, bool>? choices))
+        {
+            choices = new Dictionary<string, bool>(StringComparer.Ordinal);
+            _folds[key.Text] = choices;
+        }
+        if (folded == byDefault)
+        {
+            choices.Remove(heading);
+        }
+        else
+        {
+            choices[heading] = folded;
+        }
+        if (choices.Count == 0)
+        {
+            _folds.Remove(key.Text);
+        }
     }
 
     /// <summary>Gets the results sent from each consigne's fields, by field name.</summary>
@@ -119,7 +164,7 @@ public sealed class ReadingState
     /// <returns>True when something was forgotten.</returns>
     public bool Retain(IReadOnlySet<string> existing)
     {
-        return (RemoveAbsent(_seen, existing) | RemoveAbsent(_ticked, existing) | RemoveAbsent(_results, existing)) > 0;
+        return (RemoveAbsent(_seen, existing) | RemoveAbsent(_ticked, existing) | RemoveAbsent(_results, existing) | RemoveAbsent(_folds, existing)) > 0;
     }
 
     private static int RemoveAbsent<TValue>(Dictionary<string, TValue> byKey, IReadOnlySet<string> existing)

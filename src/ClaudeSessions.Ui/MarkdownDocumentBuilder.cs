@@ -21,6 +21,7 @@ namespace ClaudeSessions.Ui;
 /// Draws Markdown blocks as a FlowDocument in the Fluent theme, for Consignes and Conversations: each code block
 /// with a « Copier » button, each task with a box whose state the app keeps, and a bell after the box of a step whose
 /// tick wakes the session; each result field with a box to paste in and a button that sends it to the session.
+/// When the actions keep a fold state (<see cref="IFoldingActions"/>), each heading gets a chevron that folds its section.
 /// </summary>
 public sealed class MarkdownDocumentBuilder
 {
@@ -39,6 +40,7 @@ public sealed class MarkdownDocumentBuilder
     private const string CallbackHint = "Cocher cette case prévient la session.";
 
     private readonly IMarkdownActions _actions;
+    private readonly List<FoldableSection> _sections = [];
 
     private MarkdownDocumentBuilder(IMarkdownActions actions)
     {
@@ -54,6 +56,18 @@ public sealed class MarkdownDocumentBuilder
         FlowDocument flow = NewDocument();
         flow.Blocks.AddRange(BlocksOf(document, actions));
         return flow;
+    }
+
+    /// <summary>Draws a body whose headings fold their sections.</summary>
+    /// <param name="document">The body, read.</param>
+    /// <param name="actions">What ticking a task, sending a result or folding a section does.</param>
+    /// <returns>The document and its foldable sections.</returns>
+    public static FoldableDocument BuildFoldable(MarkdownDocument document, IFoldingActions actions)
+    {
+        MarkdownDocumentBuilder builder = new(actions);
+        FlowDocument flow = NewDocument();
+        flow.Blocks.AddRange(builder.BlocksOf(SectionBlock.Group(document.Blocks)));
+        return new FoldableDocument(flow, builder._sections);
     }
 
     /// <summary>Creates an empty document in the body font and colors, for a caller that adds its own blocks.</summary>
@@ -77,7 +91,8 @@ public sealed class MarkdownDocumentBuilder
     /// <returns>The blocks.</returns>
     public static List<Block> BlocksOf(MarkdownDocument document, IMarkdownActions actions)
     {
-        return new MarkdownDocumentBuilder(actions).BlocksOf(document.Blocks);
+        IReadOnlyList<MarkdownBlock> blocks = actions is IFoldingActions ? SectionBlock.Group(document.Blocks) : document.Blocks;
+        return new MarkdownDocumentBuilder(actions).BlocksOf(blocks);
     }
 
     /// <summary>Draws a block of code with its « Copier » button, as in a Markdown body.</summary>
@@ -102,6 +117,7 @@ public sealed class MarkdownDocumentBuilder
     {
         return block switch
         {
+            SectionBlock section when _actions is IFoldingActions folding => FoldableOf(section, folding),
             HeadingBlock heading => HeadingOf(heading),
             ParagraphBlock paragraph => ParagraphOf(paragraph.Inlines),
             CodeBlock code => CodeOf(code),
@@ -120,6 +136,13 @@ public sealed class MarkdownDocumentBuilder
         paragraph.FontWeight = FontWeights.SemiBold;
         paragraph.Margin = new Thickness(0, 16, 0, 6);
         return paragraph;
+    }
+
+    private Section FoldableOf(SectionBlock section, IFoldingActions folding)
+    {
+        FoldableSection foldable = new(section, HeadingOf(section.Heading), BlocksOf(section.Blocks), folding);
+        _sections.Add(foldable);
+        return foldable.Drawn;
     }
 
     // Columns share the width in proportion to their longest text, within bounds, so that a column of numbers
@@ -315,6 +338,11 @@ public sealed class MarkdownDocumentBuilder
         if (!_actions.Tick(item, ticked))
         {
             box.IsChecked = !ticked;
+            return;
+        }
+        foreach (FoldableSection section in _sections)
+        {
+            section.Refresh();
         }
     }
 

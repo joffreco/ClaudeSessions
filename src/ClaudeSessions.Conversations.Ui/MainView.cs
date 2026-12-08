@@ -422,12 +422,12 @@ public sealed class MainView : UserControl
         flyout.Items.Add(new Separator());
         if (OperatingSystem.IsWindows())
         {
-            flyout.Items.Add(MenuEntry("Ouvrir ClaudeSessions", true, () => Launch(Sibling("ClaudeSessions.exe"))));
+            flyout.Items.Add(MenuEntry("Ouvrir ClaudeSessions", true, () => Launch(AppPaths.ClaudeSessionsExecutable)));
         }
         flyout.Items.Add(MenuEntry("Réveiller les sessions de ClaudeSessions", true, () => _ = RunWindowCommandAsync(services => services.Commands.WakeAllAsync())));
         if (OperatingSystem.IsWindows())
         {
-            flyout.Items.Add(MenuEntry("Consignes", true, () => Launch(Sibling("Consignes.exe"))));
+            flyout.Items.Add(MenuEntry("Consignes", true, () => Launch(AppPaths.ConsignesExecutable)));
         }
         flyout.Items.Add(new Separator());
         flyout.Items.Add(MenuEntry("Vérifier les mises à jour", true, () => _ = UpdateAsync()));
@@ -458,19 +458,13 @@ public sealed class MainView : UserControl
         }
     }
 
-    // A program installed with ClaudeSessions: Conversations runs from its own subfolder of the installation.
-    private static string Sibling(string executable)
-    {
-        string here = Path.Combine(AppContext.BaseDirectory, executable);
-        string above = Path.Combine(AppContext.BaseDirectory, "..", executable);
-        return File.Exists(here) || !File.Exists(above) ? here : Path.GetFullPath(above);
-    }
-
+    // Started in the installation folder, never in Conversations' own: a process standing in it would keep
+    // Conversations from being replaced.
     private void Launch(string executable)
     {
         try
         {
-            using System.Diagnostics.Process? process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(executable) { UseShellExecute = true });
+            using System.Diagnostics.Process? process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(executable) { UseShellExecute = true, WorkingDirectory = AppPaths.InstallFolder });
         }
         catch (System.ComponentModel.Win32Exception exception)
         {
@@ -557,13 +551,13 @@ public sealed class MainView : UserControl
             return;
         }
         _status.Text = "Compilation de la nouvelle version… (une minute ou deux)";
-        WslRun build = await SelfUpdater.PublishAsync(wsl, source).ConfigureAwait(true);
+        WslRun build = await SelfUpdater.PublishAsync(wsl, source, conversationsOnly: true).ConfigureAwait(true);
         if (!build.Succeeded)
         {
             _status.Text = "La compilation a échoué ; Conversations garde sa version. " + Wording.Cut(build.Tail, 600);
             return;
         }
-        if (SelfUpdater.StartInstaller(source, "Conversations", waitForExit: true) is string error)
+        if (SelfUpdater.StartInstaller(source, "Conversations", conversationsOnly: true) is string error)
         {
             _status.Text = "L'installeur n'a pas démarré ; Conversations garde sa version. " + error;
             return;
@@ -653,8 +647,9 @@ public sealed class MainView : UserControl
             {
                 _current[tab.Id] = tab;
             }
-            string shape = string.Join("\n", tabs.Select(tab => $"{tab.Id}|{tab.Title}|{tab.Cwd}|{tab.Window}"));
-            if (shape != _shape)
+            string shape = string.Join("\n", tabs.Select(tab => $"{tab.Id}|{tab.Title}|{tab.Cwd}|{tab.Window}|{tab.WindowName}"));
+            // A rebuild would take away the field of a window being renamed: it waits for the rename to end.
+            if (shape != _shape && !IsRenaming())
             {
                 _shape = shape;
                 RebuildList(tabs);
@@ -682,9 +677,9 @@ public sealed class MainView : UserControl
         foreach (IGrouping<int, ConversationTab> window in tabs.GroupBy(tab => tab.Window))
         {
             WindowId windowId = window.First().WindowId;
-            // A discreet caption per window, as the sections of a settings page.
+            // A discreet caption per window, as the sections of a settings page, that renames the window.
             Grid header = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(Look.Space2 + 2, Look.Space4, 0, Look.Space1) };
-            header.Children.Add(new TextBlock { Text = $"FENÊTRE {window.Key}", FontSize = Look.CaptionSize - 1, FontWeight = FontWeight.SemiBold, LetterSpacing = 0.8, VerticalAlignment = VerticalAlignment.Center }.Paint(TextBlock.ForegroundProperty, Palette.Tertiary));
+            header.Children.Add(new WindowHeader(window.Key, window.First().WindowName, typed => _ = RenameWindowAsync(windowId, typed), () => _ = AfterRenameAsync()));
             Button add = new() { Content = "+", FontSize = 18, Padding = new Thickness(10, 0, 10, 2) };
             add.Classes.Add(Look.TextButton);
             add.Paint(ForegroundProperty, Palette.Secondary);
@@ -1794,6 +1789,28 @@ public sealed class MainView : UserControl
             _prompt.CaretIndex = _prompt.Text.Length;
         }
         await RefreshConversationAsync().ConfigureAwait(true);
+    }
+
+    // Sends the name typed, then shows the list again with it, whatever came of it.
+    private async Task RenameWindowAsync(WindowId windowId, string typed)
+    {
+        if (_services is ConversationServices services)
+        {
+            _status.Text = Wording.Window(await services.Commands.RenameWindowAsync(windowId, typed).ConfigureAwait(true));
+        }
+        await AfterRenameAsync().ConfigureAwait(true);
+    }
+
+    // The list is rebuilt even when nothing changed, so that the header shows its name again.
+    private async Task AfterRenameAsync()
+    {
+        _shape = "";
+        await RefreshTabsAsync().ConfigureAwait(true);
+    }
+
+    private bool IsRenaming()
+    {
+        return _tabList.Children.OfType<Grid>().SelectMany(header => header.Children.OfType<WindowHeader>()).Any(header => header.IsEditing);
     }
 
     private async Task RunWindowCommandAsync(Func<ConversationServices, Task<WindowOutcome>> command)

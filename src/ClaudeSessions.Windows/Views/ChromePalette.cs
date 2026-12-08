@@ -29,6 +29,9 @@ internal static class ChromePalette
     /// <summary>The state mark of a session that waits for the user, green as in Windows Terminal.</summary>
     public static readonly SolidColorBrush IdleMark = new();
 
+    /// <summary>Title of a tab whose session sleeps.</summary>
+    public static readonly SolidColorBrush DormantText = new();
+
     /// <summary>Background of a tab whose session finished working while nobody watched it.</summary>
     public static readonly SolidColorBrush WaitingTab = new();
 
@@ -66,6 +69,7 @@ internal static class ChromePalette
         Paint(Text, dark, 0xFFE0E0E0, 0xFF1A1A1A);
         Paint(SelectedTabText, dark, 0xFFE0E0E0, 0xFF383A42);
         Paint(IdleMark, dark, 0xFF16C60C, 0xFF13A10E);
+        Paint(DormantText, dark, 0xFF8A8A8A, 0xFF8A8A8A);
         Paint(WaitingTab, dark, 0xFF1E4D24, 0xFFC7E8CA);
         Paint(ApprovalMark, dark, 0xFFF78C0C, 0xFFD06A00);
         Paint(ApprovalTab, dark, 0xFF8A4B08, 0xFFFAD9AE);

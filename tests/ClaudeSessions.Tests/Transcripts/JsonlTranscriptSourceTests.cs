@@ -528,6 +528,58 @@ public sealed class JsonlTranscriptSourceTests
         Assert.Equal("fin", Assert.IsType<UserPrompt>((await source.ReadRecentAsync(Session))!.Entries[^1]).Text);
     }
 
+    /// <summary>
+    /// A message typed while Claude Code is busy, as during a /compact, waits in its queue from its enqueue until it is
+    /// taken in: the conversation tells since when, and nothing once it left the queue.
+    /// </summary>
+    [Fact]
+    public async Task Tells_since_when_a_message_waits_in_the_queue()
+    {
+        using TempFolder folder = new();
+        string path = Write(folder, Prompt("p1", null, "Un"), Queue("enqueue", "2026-11-12T10:00:05.000Z"));
+        JsonlTranscriptSource source = new(folder.Path);
+
+        DateTimeOffset? waiting = (await source.ReadRecentAsync(Session))!.QueuedSince;
+        File.AppendAllText(path, Queue("dequeue", "2026-11-12T10:00:40.000Z") + "\n" + Prompt("p2", "p1", "Deux") + "\n");
+        Conversation? taken = await source.ReadRecentAsync(Session);
+
+        Assert.Equal(new DateTimeOffset(2026, 11, 12, 10, 0, 5, TimeSpan.Zero), waiting);
+        Assert.Null(taken!.QueuedSince);
+        Assert.Equal("Deux", Assert.IsType<UserPrompt>(taken.Entries[^1]).Text);
+    }
+
+    /// <summary>The queue empties one message per dequeue or remove, all at once on popAll, and never goes below empty.</summary>
+    [Theory]
+    [InlineData(new[] { "enqueue", "enqueue", "remove" }, true)]
+    [InlineData(new[] { "enqueue", "enqueue", "remove", "dequeue" }, false)]
+    [InlineData(new[] { "enqueue", "enqueue", "popAll" }, false)]
+    [InlineData(new[] { "dequeue", "remove", "enqueue" }, true)]
+    [InlineData(new[] { "enqueue", "rename" }, true)]
+    public async Task Counts_the_messages_left_in_the_queue(string[] operations, bool waits)
+    {
+        using TempFolder folder = new();
+        Write(folder, [Prompt("p1", null, "Un"), .. operations.Select(operation => Queue(operation, Time))]);
+
+        Conversation? conversation = await new JsonlTranscriptSource(folder.Path).ReadRecentAsync(Session);
+
+        Assert.Equal(waits, conversation!.QueuedSince is not null);
+    }
+
+    /// <summary>A queue line that is not valid JSON, or carries no operation, changes nothing and breaks no read.</summary>
+    [Fact]
+    public async Task Ignores_a_broken_queue_line()
+    {
+        using TempFolder folder = new();
+        Write(folder, Prompt("p1", null, "Un"), "{\"type\":\"queue-operation\",\"operation\":", Line(new { type = "queue-operation", timestamp = Time }), Reply("a1", "p1", "m1", Text("Fait")));
+
+        Conversation? conversation = await new JsonlTranscriptSource(folder.Path).ReadRecentAsync(Session);
+
+        Assert.Null(conversation!.QueuedSince);
+        Assert.Equal(2, conversation.Entries.Count);
+    }
+
+    // category N/A: malicious — the transcript is written by Claude Code on this machine; a broken line is the fringe case above.
+
     /// <summary>A session without a transcript has no conversation.</summary>
     [Fact]
     public async Task Reads_nothing_without_a_transcript()
@@ -564,6 +616,11 @@ public sealed class JsonlTranscriptSourceTests
     private static string Line(object record)
     {
         return JsonSerializer.Serialize(record);
+    }
+
+    private static string Queue(string operation, string timestamp)
+    {
+        return Line(new { type = "queue-operation", operation, timestamp, sessionId = Session.ToString(), content = "message" });
     }
 
     private static string Prompt(string uuid, string? parent, string text, bool meta = false)

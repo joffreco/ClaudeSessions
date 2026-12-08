@@ -25,6 +25,11 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        // install.ps1 learns, before switching over, whether Windows lets every assembly of this folder load.
+        if (LaunchCheck.IsRequested(args))
+        {
+            return InstallCheck.Run(AppContext.BaseDirectory, Console.Error);
+        }
         if (DevelopmentBridge.RunIfAsked(args, LocalRoots()))
         {
             return 0;

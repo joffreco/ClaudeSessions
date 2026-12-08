@@ -1,5 +1,6 @@
 using System.Threading.Tasks;
 using System.Windows.Threading;
+using ClaudeSessions.Adapters;
 using ClaudeSessions.Adapters.Transcripts;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Transcripts.Domain;
@@ -17,11 +18,14 @@ namespace ClaudeSessions.Windows.Hosting;
 internal sealed class CoordinatorCommands(Dispatcher dispatcher, WindowCoordinator coordinator, PermissionPromptFiles prompts) : ISessionCommands
 {
     /// <inheritdoc />
-    public Task<PromptOutcome> SendPromptAsync(TabId tabId, string text)
+    public async Task<PromptOutcome> SendPromptAsync(TabId tabId, string text)
     {
-        return prompts.IsWaiting(tabId)
-            ? Task.FromResult(PromptOutcome.AwaitingApproval)
-            : dispatcher.InvokeAsync(() => coordinator.SubmitPrompt(tabId, text)).Task;
+        SubmitTrace.Write(tabId, "received " + SubmitTrace.Excerpt(text));
+        PromptOutcome outcome = prompts.IsWaiting(tabId)
+            ? PromptOutcome.AwaitingApproval
+            : await dispatcher.InvokeAsync(() => coordinator.SubmitPromptAsync(tabId, text)).Task.Unwrap().ConfigureAwait(false);
+        SubmitTrace.Write(tabId, "outcome " + outcome);
+        return outcome;
     }
 
     /// <inheritdoc />
@@ -74,6 +78,36 @@ internal sealed class CoordinatorCommands(Dispatcher dispatcher, WindowCoordinat
     public Task<PromptOutcome> SendKeyAsync(TabId tabId, SessionKey key)
     {
         return dispatcher.InvokeAsync(() => coordinator.SendKey(tabId, key)).Task;
+    }
+
+    /// <inheritdoc />
+    public Task<UpdateStatus?> CheckUpdateAsync()
+    {
+        return dispatcher.InvokeAsync<UpdateStatus?>(coordinator.CheckUpdateRemotely).Task;
+    }
+
+    /// <inheritdoc />
+    public Task<UpdateStatus?> ReadUpdateStatusAsync()
+    {
+        return dispatcher.InvokeAsync<UpdateStatus?>(coordinator.RemoteUpdateStatus).Task;
+    }
+
+    /// <inheritdoc />
+    public Task<UpdateStatus?> ApplyUpdateAsync(string head, UpdateTarget target)
+    {
+        return dispatcher.InvokeAsync<UpdateStatus?>(() => coordinator.ApplyUpdateRemotely(head, target)).Task;
+    }
+
+    /// <inheritdoc />
+    public Task<TerminalView?> ReadScreenAsync(TabId tabId)
+    {
+        return dispatcher.InvokeAsync(() => coordinator.ReadScreen(tabId)).Task;
+    }
+
+    /// <inheritdoc />
+    public Task<PromptOutcome> TypeAsync(TabId tabId, string text)
+    {
+        return dispatcher.InvokeAsync(() => coordinator.Type(tabId, text)).Task;
     }
 
     /// <inheritdoc />

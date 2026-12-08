@@ -16,7 +16,8 @@ namespace ClaudeSessions.Adapters.Transcripts;
 /// since. One file per transcript, rewritten whole and swapped in at once. A snapshot only serves when the
 /// transcript still starts with the same bytes and holds the same bytes just before where the snapshot stopped;
 /// anything else, an unreadable or older snapshot included, falls back to a full read. A snapshot not used for
-/// <see cref="Expiry"/> is deleted.
+/// <see cref="Expiry"/> is deleted. Next to each snapshot, a small tail holds its last records, which a first view
+/// shows at once while the whole is restored.
 /// </summary>
 public sealed class TranscriptSnapshots
 {
@@ -27,6 +28,11 @@ public sealed class TranscriptSnapshots
     private const int FormatVersion = 1;
     private const string Magic = "CSTS";
     private const string Extension = ".snapshot";
+    private const string TailMagic = "CSTL";
+    private const string TailExtension = ".tail";
+
+    /// <summary>How many of the last records a tail keeps: several screens of entries.</summary>
+    public const int TailRecords = 500;
 
     // The bytes compared to tell the same transcript: its start, and the end of what the snapshot holds.
     private const int HeadBytes = 4096;
@@ -70,7 +76,9 @@ public sealed class TranscriptSnapshots
             }
             if (snapshot is null || !Matches(files, path, snapshot))
             {
+                // The tail of a transcript that no longer matches would show what it no longer holds.
                 File.Delete(file);
+                TryDelete(TailOf(path));
                 return null;
             }
             File.SetLastWriteTimeUtc(file, DateTime.UtcNow);
@@ -87,7 +95,8 @@ public sealed class TranscriptSnapshots
     /// <param name="files">Where the transcript is read, for the bytes a later load compares.</param>
     /// <param name="path">The transcript.</param>
     /// <param name="snapshot">What was read, up to a line break.</param>
-    internal void Save(IFileAccess files, string path, TranscriptSnapshot snapshot)
+    /// <returns>Whether the snapshot was written.</returns>
+    internal bool Save(IFileAccess files, string path, TranscriptSnapshot snapshot)
     {
         string file = FileOf(path);
         string temporary = file + ".tmp";
@@ -95,7 +104,7 @@ public sealed class TranscriptSnapshots
         {
             if (Fingerprint(files, path, snapshot.Offset) is not (byte[] head, byte[] tail))
             {
-                return;
+                return false;
             }
             Directory.CreateDirectory(_folder);
             using (FileStream stream = File.Create(temporary))
@@ -104,10 +113,94 @@ public sealed class TranscriptSnapshots
                 Write(writer, path, snapshot, head, tail);
             }
             File.Move(temporary, file, overwrite: true);
+            return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             TryDelete(temporary);
+            return false;
+        }
+    }
+
+    /// <summary>Tells whether the tail of a transcript exists, valid or not.</summary>
+    internal bool HasTail(string path)
+    {
+        return File.Exists(TailOf(path));
+    }
+
+    /// <summary>
+    /// Writes apart the last records of a transcript, which a first view reads at once while the snapshot is
+    /// restored; written only after the snapshot, never instead of it. A failure leaves the previous tail, or none.
+    /// </summary>
+    /// <param name="path">The transcript.</param>
+    /// <param name="records">The records read, in file order; only the last <see cref="TailRecords"/> are kept.</param>
+    /// <param name="lastWrite">When the transcript was last written, as of that read.</param>
+    internal void SaveTail(string path, IReadOnlyList<TranscriptRecord> records, DateTimeOffset? lastWrite)
+    {
+        string file = TailOf(path);
+        string temporary = file + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(_folder);
+            using (FileStream stream = File.Create(temporary))
+            using (BinaryWriter writer = new(stream, Encoding.UTF8))
+            {
+                writer.Write(TailMagic);
+                writer.Write(FormatVersion);
+                writer.Write(path);
+                writer.Write(lastWrite.HasValue);
+                if (lastWrite is DateTimeOffset written)
+                {
+                    writer.Write(written.UtcTicks);
+                }
+                int first = Math.Max(0, records.Count - TailRecords);
+                writer.Write(records.Count - first);
+                for (int index = first; index < records.Count; index++)
+                {
+                    WriteRecord(writer, records[index]);
+                }
+            }
+            File.Move(temporary, file, overwrite: true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            TryDelete(temporary);
+        }
+    }
+
+    /// <summary>
+    /// Reads the last records of a transcript as its last snapshot left them, without reading the transcript: they
+    /// may lag behind it, until the whole read follows.
+    /// </summary>
+    /// <param name="path">The transcript.</param>
+    /// <returns>The tail, or null when there is none or it cannot be read.</returns>
+    internal TranscriptTail? LoadTail(string path)
+    {
+        string file = TailOf(path);
+        if (!File.Exists(file))
+        {
+            return null;
+        }
+        try
+        {
+            using FileStream stream = File.OpenRead(file);
+            using BinaryReader reader = new(stream, Encoding.UTF8);
+            if (reader.ReadString() != TailMagic || reader.ReadInt32() != FormatVersion || reader.ReadString() != path)
+            {
+                return null;
+            }
+            DateTimeOffset? lastWrite = reader.ReadBoolean() ? new DateTimeOffset(reader.ReadInt64(), TimeSpan.Zero) : null;
+            int count = reader.ReadInt32();
+            List<TranscriptRecord> records = new(count);
+            for (int index = 0; index < count; index++)
+            {
+                records.Add(ReadRecord(reader));
+            }
+            return new TranscriptTail(records, lastWrite);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or EndOfStreamException or FormatException or ArgumentException)
+        {
+            return null;
         }
     }
 
@@ -138,6 +231,11 @@ public sealed class TranscriptSnapshots
     {
         byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(path));
         return Path.Combine(_folder, Convert.ToHexString(hash, 0, 16) + Extension);
+    }
+
+    private string TailOf(string path)
+    {
+        return Path.ChangeExtension(FileOf(path), TailExtension);
     }
 
     private static bool Matches(IFileAccess files, string path, TranscriptSnapshot snapshot)
@@ -348,3 +446,8 @@ public sealed class TranscriptSnapshots
 /// <param name="Head">The hash of the transcript's first bytes; empty when saving.</param>
 /// <param name="Tail">The hash of the bytes just before <paramref name="Offset"/>; empty when saving.</param>
 internal sealed record TranscriptSnapshot(long Offset, long Version, SessionId? ContinuedIn, IReadOnlyList<TranscriptRecord> Records, byte[] Head, byte[] Tail);
+
+/// <summary>The last records of a transcript, kept apart from its snapshot for a quick first view.</summary>
+/// <param name="Records">The last message lines read, in file order.</param>
+/// <param name="LastWrite">When the transcript was last written, as of that read.</param>
+internal sealed record TranscriptTail(IReadOnlyList<TranscriptRecord> Records, DateTimeOffset? LastWrite);

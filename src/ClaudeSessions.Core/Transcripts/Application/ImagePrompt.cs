@@ -70,7 +70,8 @@ public static partial class ImagePrompt
         return Spaces().Replace(withoutImages, " ").Trim();
     }
 
-    [GeneratedRegex(@"\[Image #\d+\]")]
+    // Claude Code's mark, and the one the transcript reader puts for each image block.
+    [GeneratedRegex(@"\[Image #\d+\]|\[image\]")]
     private static partial Regex ImageMark();
 
     [GeneratedRegex(@"(?im)^\s*\S*/\S+\.(?:png|jpe?g|gif|webp|bmp)\s*$")]

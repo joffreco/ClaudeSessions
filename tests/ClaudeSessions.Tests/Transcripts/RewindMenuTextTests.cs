@@ -71,4 +71,22 @@ public sealed class RewindMenuTextTests
         Assert.Equal("UsetheWritetooltocreatea", key);
         Assert.Contains(key, RewindMenuText.Visible(ChoicesWithCode), System.StringComparison.Ordinal);
     }
+
+    /// <summary>The journal reads the terminal as words, without escapes, keeping the end when it is long.</summary>
+    [Fact]
+    public void Reads_the_terminal_as_words_for_the_journal()
+    {
+        string output = "\u001b[2K\u001b[1G> parle moi\r\n\u001b[38;5;246m  ? for shortcuts\u001b[39m   \r\n";
+
+        Assert.Equal("> parle moi ? for shortcuts", RewindMenuText.Readable(output, 100));
+        Assert.Equal("shortcuts", RewindMenuText.Readable(output, 9));
+    }
+
+    /// <summary>The journal keeps a message's length and start on one line.</summary>
+    [Fact]
+    public void Shortens_a_message_for_the_journal()
+    {
+        Assert.Equal("7 chars \"un deux\"", ClaudeSessions.Adapters.SubmitTrace.Excerpt("un\ndeux"));
+        Assert.StartsWith("100 chars \"" + new string('a', 60) + "…\"", ClaudeSessions.Adapters.SubmitTrace.Excerpt(new string('a', 100)), System.StringComparison.Ordinal);
+    }
 }

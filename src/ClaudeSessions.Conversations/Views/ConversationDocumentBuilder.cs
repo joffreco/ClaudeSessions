@@ -25,8 +25,8 @@ internal static class ConversationDocumentBuilder
     /// <summary>Longest tool result drawn inside a folded call.</summary>
     private const int MaxOutputLength = 4_000;
 
-    /// <summary>Longest one-line summary of a tool call's arguments.</summary>
-    private const int MaxSummaryLength = 160;
+    /// <summary>Longest argument shown for a tool call, in its unfolded card: a whole command, as long as its output may be.</summary>
+    private const int MaxSummaryLength = 4_000;
 
     private static readonly string[] SummaryKeys = ["command", "file_path", "path", "pattern", "url", "query", "description", "prompt"];
     private static readonly IMarkdownActions ReadOnly = new ReadOnlyActions();
@@ -148,6 +148,7 @@ internal static class ConversationDocumentBuilder
             CommandOutput output => [MarkdownDocumentBuilder.CodeOf(output.Text)],
             CompactionMarker => [Secondary("— Conversation compactée —", centered: true)],
             Notice notice => [Secondary(notice.Text)],
+            AgentMessage message => [Secondary((message.Sender.Length == 0 ? "Sous-agent" : message.Sender) + " · " + message.Text)],
             TurnEnd { Interrupted: true } => [Small("Interrompu", TextAlignment.Left)],
             TurnEnd { Duration: TimeSpan duration } => [Small("Terminé en " + ActivityText.Duration(duration), TextAlignment.Left)],
             TurnEnd => [],
@@ -367,8 +368,13 @@ internal static class ConversationDocumentBuilder
     private static StackPanel Call(ToolCall call)
     {
         StackPanel panel = new() { Margin = new Thickness(0, 4, 0, 10) };
-        TextBlock line = new() { Text = call.Name + "  " + Summary(call.Input), FontFamily = MarkdownDocumentBuilder.CodeFont, FontSize = MarkdownDocumentBuilder.CodeSize, TextWrapping = TextWrapping.Wrap };
+        string argument = Argument(call.Input);
+        TextBlock line = new() { Text = call.Name + "  " + Cut(argument, MaxSummaryLength), FontFamily = MarkdownDocumentBuilder.CodeFont, FontSize = MarkdownDocumentBuilder.CodeSize, TextWrapping = TextWrapping.Wrap };
         panel.Children.Add(line);
+        if (argument.Length > MaxSummaryLength)
+        {
+            panel.Children.Add(ShowAll(() => line.Text = call.Name + "  " + argument));
+        }
         if (call.Result is { IsError: false, Patch: { Count: > 0 } patch })
         {
             panel.Children.Add(Diff(patch));
@@ -384,6 +390,10 @@ internal static class ConversationDocumentBuilder
                 output.SetResourceReference(Control.ForegroundProperty, "SystemFillColorCriticalBrush");
             }
             panel.Children.Add(output);
+            if (result.Text.Length > MaxOutputLength)
+            {
+                panel.Children.Add(ShowAll(() => output.Text = result.Text));
+            }
         }
         else
         {
@@ -450,8 +460,21 @@ internal static class ConversationDocumentBuilder
         return run;
     }
 
-    // The argument that says the most about a call, such as the command of Bash or the file of Edit.
-    private static string Summary(string input)
+    // « Afficher tout » under a text cut past the cap, which a huge input or output would make heavy to scroll: it
+    // puts the whole text in its place, then goes.
+    private static Button ShowAll(Action show)
+    {
+        Button button = new() { Content = "Afficher tout", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0), FontSize = 12 };
+        button.Click += (_, _) =>
+        {
+            show();
+            button.Visibility = Visibility.Collapsed;
+        };
+        return button;
+    }
+
+    // The argument that says the most about a call, whole, such as the command of Bash or the file of Edit.
+    private static string Argument(string input)
     {
         try
         {
@@ -462,7 +485,7 @@ internal static class ConversationDocumentBuilder
                 {
                     if (document.RootElement.TryGetProperty(key, out JsonElement value) && value.ValueKind == JsonValueKind.String)
                     {
-                        return Cut(value.GetString() ?? "", MaxSummaryLength);
+                        return value.GetString() ?? "";
                     }
                 }
             }
@@ -470,7 +493,7 @@ internal static class ConversationDocumentBuilder
         catch (JsonException)
         {
         }
-        return Cut(input, MaxSummaryLength);
+        return input;
     }
 
     private static BlockUIContainer Folded(string header, UIElement content)

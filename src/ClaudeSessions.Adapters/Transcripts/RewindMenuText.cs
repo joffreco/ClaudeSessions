@@ -36,6 +36,26 @@ public static partial class RewindMenuText
         return visible.ToString();
     }
 
+    /// <summary>Reduces terminal output to readable text, for a journal: no escape sequences, runs of spaces and controls made one space.</summary>
+    /// <param name="output">What the terminal wrote.</param>
+    /// <param name="maxLength">Most characters kept, from the end.</param>
+    /// <returns>The text.</returns>
+    public static string Readable(string output, int maxLength)
+    {
+        string text = Escapes().Replace(output, " ");
+        StringBuilder readable = new(text.Length);
+        foreach (char c in text)
+        {
+            bool blank = char.IsWhiteSpace(c) || char.IsControl(c);
+            if (!blank || (readable.Length > 0 && readable[^1] != ' '))
+            {
+                readable.Append(blank ? ' ' : c);
+            }
+        }
+        string result = readable.ToString().Trim();
+        return result.Length <= maxLength ? result : result[^maxLength..];
+    }
+
     /// <summary>The start of a message as the menu quotes it, to check that the menu points at the chosen message.</summary>
     /// <param name="prompt">The message.</param>
     /// <returns>Its first visible characters.</returns>

@@ -37,6 +37,9 @@ internal sealed class ConPtyConnection : ITerminalConnection, IDisposable
     /// <summary>Raised when the process could not be started, with the reason.</summary>
     public event Action<string>? StartFailed;
 
+    /// <summary>Raised with the new columns and rows each time the size changes, before the process redraws.</summary>
+    public event Action<int, int>? Resized;
+
     /// <summary>Raised on the calling thread each time input is written to the process.</summary>
     public event Action? InputWritten;
 
@@ -73,6 +76,7 @@ internal sealed class ConPtyConnection : ITerminalConnection, IDisposable
     {
         _rows = (int)rows;
         _columns = (int)columns;
+        Resized?.Invoke(_columns, _rows);
         _process?.Resize(_columns, _rows);
     }
 

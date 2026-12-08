@@ -5,19 +5,21 @@ using System.Reflection;
 namespace ClaudeSessions.Consignes.Hosting;
 
 /// <summary>
-/// <c>Consignes.exe --check-install</c>: loads every managed assembly of the installation folder, so that
-/// install.ps1 learns before switching over whether Windows (Smart App Control) blocks one of them.
+/// <c>Consignes.exe --check-install [folder]</c>: loads every managed assembly of the installation folder, or of the
+/// folder named, such as the one of Conversations, so that install.ps1 learns before switching over whether Windows
+/// (Smart App Control) blocks one of them.
 /// </summary>
 internal static class InstallCheck
 {
     /// <summary>The argument that runs the check instead of the app.</summary>
     public const string Argument = "--check-install";
 
-    /// <summary>Loads each assembly of the folder.</summary>
+    /// <summary>Loads each assembly of a folder.</summary>
+    /// <param name="folder">The folder.</param>
     /// <returns>0 when all load; 1 when one is blocked or unreadable.</returns>
-    public static int Run()
+    public static int Run(string folder)
     {
-        foreach (string file in Directory.GetFiles(AppContext.BaseDirectory, "*.dll"))
+        foreach (string file in Directory.GetFiles(folder, "*.dll"))
         {
             try
             {

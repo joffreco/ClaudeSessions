@@ -47,16 +47,32 @@ internal sealed class TranscriptLog
     private long _savedOffset;
     private long _savedAt;
 
-    /// <summary>Writes a snapshot of what was read, when anything was since the last one.</summary>
+    /// <summary>
+    /// Writes a snapshot of what was read, when anything was since the last one, then its tail for a quick first
+    /// view; a tail is also written for a snapshot older than tails.
+    /// </summary>
     public void Persist()
     {
-        if (_snapshots is null || _offset <= _savedOffset)
+        if (_snapshots is null || _offset == 0)
         {
             return;
         }
-        _snapshots.Save(_files, Path, new TranscriptSnapshot(_offset, Version, ContinuedIn, _records, [], []));
-        _savedOffset = _offset;
-        _savedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (_offset > _savedOffset)
+        {
+            // Not tried again before more was read, as before tails; a failed snapshot gets no tail.
+            bool saved = _snapshots.Save(_files, Path, new TranscriptSnapshot(_offset, Version, ContinuedIn, _records, [], []));
+            _savedOffset = _offset;
+            _savedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (!saved)
+            {
+                return;
+            }
+        }
+        else if (_snapshots.HasTail(Path) || !_snapshots.Has(Path))
+        {
+            return;
+        }
+        _snapshots.SaveTail(Path, _records, LastWrite);
     }
 
     // The first time, picks up where a snapshot left off, so that only the bytes added since are read.

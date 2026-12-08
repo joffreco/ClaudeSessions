@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
 using System.Threading;
@@ -29,6 +30,10 @@ public sealed class TabTerminal : Border
     private const string RedrawKey = "\u000c";
     private static readonly TimeSpan SubmitQuiet = TimeSpan.FromMilliseconds(150);
     private static readonly TimeSpan SubmitMaxWait = TimeSpan.FromSeconds(2);
+    // How long after the output settles, once Enter is pressed, the field is read to check that the message left.
+    private static readonly TimeSpan SubmitCheckDelay = TimeSpan.FromMilliseconds(400);
+    // Between the two Escapes that empty the field.
+    private static readonly TimeSpan ClearFieldPause = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan MenuTimeout = TimeSpan.FromSeconds(6);
     private static readonly TimeSpan MenuKeyPause = TimeSpan.FromMilliseconds(60);
     // Long enough apart that two Escapes never read as the double Escape that opens the rewind menu.
@@ -52,6 +57,8 @@ public sealed class TabTerminal : Border
     private StringBuilder? _tap;
     // The last output of the session, to read a dialog drawn before the app was asked to answer it.
     private readonly StringBuilder _recent = new();
+    // The screen of the session, rebuilt from its output to read its field. Written on the connection's thread.
+    private TerminalScreen _screen = new(120, 30);
     private const int RecentKept = 64 * 1024;
     private bool _rewinding;
 
@@ -94,6 +101,18 @@ public sealed class TabTerminal : Border
         Kill();
         OscTitleParser titles = new();
         ConPtyConnection connection = new(commandLine);
+        TerminalScreen screen = new(120, 30);
+        lock (_tapLock)
+        {
+            _screen = screen;
+        }
+        connection.Resized += (columns, rows) =>
+        {
+            lock (_tapLock)
+            {
+                screen.Resize(columns, rows);
+            }
+        };
         bool titled = false;
         connection.OutputObserved += data =>
         {
@@ -101,6 +120,7 @@ public sealed class TabTerminal : Border
             lock (_tapLock)
             {
                 _tap?.Append(data);
+                screen.Feed(data);
                 _recent.Append(data);
                 if (_recent.Length > 2 * RecentKept)
                 {
@@ -202,50 +222,147 @@ public sealed class TabTerminal : Border
     /// bracketed paste, so that its line breaks stay in the message instead of submitting each line; Enter
     /// follows once the session has stopped drawing, since Claude Code loses an Enter that comes while it turns
     /// the path of a pasted image into an attachment. A slash command or a ! command on one line is typed key by
-    /// key, as Claude Code only recognises them typed, and submitted at once.
+    /// key, as Claude Code only recognises them typed, and submitted at once. Nothing is typed into a field that
+    /// already holds text, which the message would join; and the field must be empty once Enter is pressed, else
+    /// Enter is pressed once more, then the message is said not submitted.
     /// </summary>
     /// <param name="text">The message.</param>
-    /// <returns>True when a session runs and received it.</returns>
-    public bool SubmitPrompt(string text)
+    /// <param name="trace">Told each step, for the journal of the messages sent; the last step gives what the terminal showed.</param>
+    /// <returns>Sent, NotRunning, FieldNotEmpty or NotSubmitted.</returns>
+    public async Task<PromptOutcome> SubmitPromptAsync(string text, Action<string>? trace = null)
     {
-        if (!IsRunning || _connection is null)
+        if (!IsRunning || _connection is not ConPtyConnection connection)
         {
-            return false;
+            return PromptOutcome.NotRunning;
+        }
+        string? before = PromptField();
+        if (before is { Length: > 0 })
+        {
+            trace?.Invoke("refused: the field already holds " + Quote(before));
+            return PromptOutcome.FieldNotEmpty;
+        }
+        if (before is null)
+        {
+            trace?.Invoke("no field on screen");
         }
         string message = text.Replace("\r\n", "\n", StringComparison.Ordinal);
         bool typed = !message.Contains('\n', StringComparison.Ordinal) && (message.StartsWith('/') || message.StartsWith('!'));
+        long start = Stopwatch.GetTimestamp();
         if (typed)
         {
-            _connection.WriteInput(message + "\r");
+            connection.WriteInput(message + "\r");
+            trace?.Invoke("typed key by key, with Enter");
         }
         else
         {
-            _connection.WriteInput(BracketedPasteStart + message + BracketedPasteEnd);
-            _ = SubmitWhenSettledAsync(_connection);
+            connection.WriteInput(BracketedPasteStart + message + BracketedPasteEnd);
+            trace?.Invoke("pasted");
+            bool settled = await WaitForQuietAsync(SubmitMaxWait).ConfigureAwait(true);
+            if (!ReferenceEquals(_connection, connection) || !IsRunning)
+            {
+                trace?.Invoke("Enter not sent: the session ended or was started again meanwhile");
+                return PromptOutcome.NotRunning;
+            }
+            connection.WriteInput("\r");
+            trace?.Invoke($"Enter sent after {Stopwatch.GetElapsedTime(start).TotalMilliseconds:0} ms{(settled ? "" : ", the output never settled")}");
         }
-        return true;
-    }
-
-    // Sends Enter once the output has settled, if the same process still runs.
-    private async Task SubmitWhenSettledAsync(ConPtyConnection connection)
-    {
-        await WaitForQuietAsync(SubmitMaxWait).ConfigureAwait(true);
-        if (ReferenceEquals(_connection, connection) && IsRunning)
+        for (int attempt = 0; ; attempt++)
         {
+            await WaitForQuietAsync(SubmitMaxWait).ConfigureAwait(true);
+            await Task.Delay(SubmitCheckDelay).ConfigureAwait(true);
+            if (!ReferenceEquals(_connection, connection) || !IsRunning)
+            {
+                return PromptOutcome.NotRunning;
+            }
+            string? after = PromptField();
+            if (after is not { Length: > 0 })
+            {
+                trace?.Invoke("submitted; screen after: " + ScreenEnd());
+                return PromptOutcome.Sent;
+            }
+            if (attempt == 1)
+            {
+                trace?.Invoke("not submitted, the field still holds " + Quote(after) + "; screen after: " + ScreenEnd());
+                return PromptOutcome.NotSubmitted;
+            }
+            trace?.Invoke("the field still holds " + Quote(after) + ": Enter once more");
             connection.WriteInput("\r");
         }
     }
 
+    /// <summary>What the terminal shows, as text.</summary>
+    /// <returns>The rows, without the blank ones at the bottom; null when no session runs.</returns>
+    public TerminalView? Screen()
+    {
+        if (!IsRunning)
+        {
+            return null;
+        }
+        lock (_tapLock)
+        {
+            List<string> lines = [];
+            for (int row = 0; row < _screen.Rows; row++)
+            {
+                lines.Add(_screen.Line(row));
+            }
+            while (lines.Count > 0 && lines[^1].Length == 0)
+            {
+                lines.RemoveAt(lines.Count - 1);
+            }
+            return new TerminalView(lines, _screen.Columns);
+        }
+    }
+
+    /// <summary>What the field of Claude Code holds, read on the screen.</summary>
+    /// <returns>The text typed; empty when nothing is; null when no field shows.</returns>
+    public string? PromptField()
+    {
+        lock (_tapLock)
+        {
+            return ClaudePromptField.Read(_screen);
+        }
+    }
+
+    // The last rows of the screen that hold something, for the journal.
+    private string ScreenEnd()
+    {
+        lock (_tapLock)
+        {
+            List<string> rows = [];
+            for (int row = _screen.Rows - 1; row >= 0 && rows.Count < 8; row--)
+            {
+                string line = _screen.Line(row).Trim();
+                if (line.Length > 0)
+                {
+                    rows.Insert(0, line.Length > 120 ? line[..120] : line);
+                }
+            }
+            return string.Join(" | ", rows);
+        }
+    }
+
+    private static string Quote(string text)
+    {
+        string flat = text.ReplaceLineEndings(" ");
+        return "\"" + (flat.Length > 80 ? flat[..80] + "…" : flat) + "\"";
+    }
+
     // Waits until the output has been quiet for a moment, at least that long and at most the given time (a session
     // at work never stops drawing its spinner).
-    private async Task WaitForQuietAsync(TimeSpan max)
+    // Returns false when the time ran out first.
+    private async Task<bool> WaitForQuietAsync(TimeSpan max)
     {
         long start = Stopwatch.GetTimestamp();
         await Task.Delay(SubmitQuiet).ConfigureAwait(true);
-        while (Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastOutput)) < SubmitQuiet && Stopwatch.GetElapsedTime(start) < max)
+        while (Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastOutput)) < SubmitQuiet)
         {
+            if (Stopwatch.GetElapsedTime(start) >= max)
+            {
+                return false;
+            }
             await Task.Delay(50).ConfigureAwait(true);
         }
+        return true;
     }
 
     /// <summary>
@@ -394,8 +511,41 @@ public sealed class TabTerminal : Border
         return key switch
         {
             SessionKey.Escape => TypeText(EscapeKey),
+            SessionKey.ClearField => ClearField(),
+            SessionKey.Up => TypeText(UpKey),
+            SessionKey.Down => TypeText("\u001b[B"),
+            SessionKey.Right => TypeText("\u001b[C"),
+            SessionKey.Left => TypeText("\u001b[D"),
+            SessionKey.Enter => TypeText("\r"),
+            SessionKey.Tab => TypeText("\t"),
+            SessionKey.ShiftTab => TypeText("\u001b[Z"),
+            SessionKey.Backspace => TypeText("\u007f"),
             _ => false,
         };
+    }
+
+    // Empties the field by Escape twice, checking between both that it still holds text.
+    private bool ClearField()
+    {
+        if (!IsRunning || _connection is null)
+        {
+            return false;
+        }
+        if (PromptField() is { Length: > 0 })
+        {
+            _ = ClearFieldAsync();
+        }
+        return true;
+    }
+
+    private async Task ClearFieldAsync()
+    {
+        TypeText(EscapeKey);
+        await Task.Delay(ClearFieldPause).ConfigureAwait(true);
+        if (PromptField() is { Length: > 0 })
+        {
+            TypeText(EscapeKey);
+        }
     }
 
     /// <summary>Sends typed text to the session.</summary>

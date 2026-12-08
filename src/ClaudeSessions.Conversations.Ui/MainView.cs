@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -9,12 +10,14 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Documents;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using ClaudeSessions.Adapters;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Transcripts.Application;
 using ClaudeSessions.Core.Transcripts.Domain;
@@ -36,6 +39,14 @@ public sealed class MainView : UserControl
     private static readonly TimeSpan TabsPeriod = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan ConversationPeriod = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan FollowDelay = TimeSpan.FromMilliseconds(250);
+    // How long a message sent may stay missing from the transcript while Claude is idle.
+    private static readonly TimeSpan PendingPatience = TimeSpan.FromSeconds(45);
+    // The entries drawn first when a conversation opens, before older ones fill the view; then how long a batch of
+    // older entries may take to build, the layout coming on top.
+    private const int FirstBatch = 6;
+    private static readonly TimeSpan BatchBudget = TimeSpan.FromMilliseconds(50);
+    // The image files a paste joins to the message; their content is checked again when read.
+    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp" };
 
     private readonly Func<Task<ConversationServices>> _connect;
     private readonly Grid _root = new();
@@ -43,14 +54,18 @@ public sealed class MainView : UserControl
     private readonly DockPanel _listPane = new();
     private readonly DockPanel _conversationPane = new();
     private readonly StackPanel _tabList = new() { Margin = new Thickness(8, 0, 16, 12) };
-    private readonly Button _back = new() { Content = "‹", FontSize = 22, Padding = new Thickness(12, 0, 14, 4), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
-    private readonly TextBlock _title = new() { FontSize = 20, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly Button _back = Icons.Button(Icons.Back, "Retour aux onglets");
+    private readonly TextBlock _title = new() { FontSize = Look.TitleSize, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock _subtitle = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly ScrollViewer _scroller = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private readonly StackPanel _entries = new() { MaxWidth = EntryView.ColumnWidth, Margin = new Thickness(16, 8, 16, 16) };
     private readonly TextBlock _activity = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, IsVisible = false, Margin = new Thickness(2, 0, 0, 6) };
-    private readonly TextBox _prompt = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 44, MaxHeight = 200, PlaceholderText = "Écrire à la session" };
-    private readonly Button _send = new() { Content = "Envoyer", Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Bottom, IsEnabled = false };
+    private readonly TextBox _prompt = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 44, MaxHeight = 200, PlaceholderText = "Écrire à la session", VerticalContentAlignment = VerticalAlignment.Center, FontSize = Look.BodySize };
+    private readonly Button _send = Icons.Button(Icons.Send, "Envoyer");
+    // Shown when a message could not go because the terminal's field held text: empties that field.
+    private readonly Button _clearField = new() { Content = "Vider le champ du terminal", FontSize = Look.CaptionSize, Margin = new Thickness(0, 4, 0, 0), IsVisible = false };
+    // Shown while Claude works: sends Escape to the session, which interrupts it, as in the terminal.
+    private readonly Button _stop = Icons.Button(Icons.Stop, "Stop : interrompt Claude, comme Échap dans le terminal");
     private readonly TextBlock _status = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 4, 0, 0) };
     private readonly TextBlock _statusLine = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 2, 0, 0), FontFamily = Palette.CodeFont, IsVisible = false };
     private readonly DispatcherTimer _tabsTimer = new() { Interval = TabsPeriod };
@@ -58,7 +73,7 @@ public sealed class MainView : UserControl
     private readonly Dictionary<TabId, ConversationTab> _current = [];
     private readonly Dictionary<TabId, string> _drafts = [];
     private readonly Dictionary<TabId, List<Attachment>> _draftImages = [];
-    private readonly Button _attach = new() { Content = "📎", FontSize = 16, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Bottom, IsVisible = false };
+    private readonly Button _attach = Icons.Button(Icons.Attach, "Joindre des images");
     private readonly WrapPanel _thumbnails = new() { Margin = new Thickness(0, 0, 0, 6), IsVisible = false };
     // The dialog of Claude Code the selected tab waits on, answered from here; drawn once per dialog, so that the
     // choices made in it stay.
@@ -81,14 +96,24 @@ public sealed class MainView : UserControl
     private TabId? _selected;
     private SessionId? _shownSession;
     private int _firstShown;
+    // The first entry the backfill draws: the oldest ones of a long transcript stay in the terminal.
+    private int _floor;
+    private bool _backfillPosted;
+    private Control? _hiddenNotice;
     private int _shownEntries;
     private IReadOnlyList<ConversationEntry> _shownList = [];
+    // The entries read from the shown tab's whole transcript, more than those shown after a rewind.
+    private IReadOnlyList<ConversationEntry> _readEntries = [];
+    // Where each tab's session went back to, until its transcript moves on: the transcript keeps the old branch.
+    private readonly RewindCuts _rewinds = new();
     private readonly TextBlock _stickyText = new() { TextWrapping = TextWrapping.Wrap, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly Border _sticky;
     private UserPrompt? _stickyPrompt;
     private Control? _stickyTarget;
     private Control? _empty;
-    private (TabId Tab, string Text, int EntriesAtSend, Control Bubble)? _pending;
+    // The messages sent but not yet in the transcript, the first one first: Claude Code records a message sent while
+    // it works only when its turn ends.
+    private readonly List<PendingMessage> _pending = [];
     private bool _stickToBottom = true;
     private bool _shownPartial;
     private bool _narrow;
@@ -97,12 +122,27 @@ public sealed class MainView : UserControl
     private bool _readingStates;
     private bool _hooked;
     private bool _sending;
+    private bool _terminalOpen;
+    private bool _updating;
 
     /// <summary>Creates the view; it connects once shown.</summary>
     /// <param name="connect">Opens the services: on this computer at once, from a device through the bridge.</param>
     public MainView(Func<Task<ConversationServices>> connect)
     {
         _connect = connect;
+        _back.IsVisible = false;
+        _attach.IsVisible = false;
+        _attach.Paint(ForegroundProperty, Palette.Secondary);
+        _send.IsEnabled = false;
+        _send.Classes.AddRange([Look.SendButton, "accent"]);
+        ((PathIcon)_send.Content!).Width = ((PathIcon)_send.Content!).Height = 18;
+        _stop.IsVisible = false;
+        _stop.Classes.Add(Look.SendButton);
+        _stop.Paint(BackgroundProperty, Palette.Stroke);
+        ((PathIcon)_stop.Content!).Width = ((PathIcon)_stop.Content!).Height = 14;
+        _prompt.Classes.Add(Look.BareField);
+        _clearField.Classes.Add(Look.TextButton);
+        _clearField.Paint(ForegroundProperty, Palette.Accent);
         _sticky = new Border
         {
             Child = _stickyText.Paint(TextBlock.ForegroundProperty, Palette.Text),
@@ -260,7 +300,7 @@ public sealed class MainView : UserControl
 
     private void BuildList()
     {
-        Grid header = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(16, 12, 16, 8) };
+        Grid header = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(Look.Space4, Look.Space2, Look.Space1, Look.Space2) };
         header.Children.Add(new TextBlock { Text = "Conversations", FontSize = 20, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0), TextTrimming = TextTrimming.CharacterEllipsis });
         Button menu = MenuButton();
         Grid.SetColumn(menu, 1);
@@ -274,25 +314,18 @@ public sealed class MainView : UserControl
     private void BuildConversation()
     {
         _back.Click += (_, _) => ShowList();
-        Button terminal = new() { Content = "Terminal", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-        terminal.Click += async (_, _) =>
-        {
-            if (_selected is TabId tabId)
-            {
-                await RunWindowCommandAsync(services => services.Commands.ShowTabAsync(tabId)).ConfigureAwait(true);
-            }
-        };
-        StackPanel titles = new() { VerticalAlignment = VerticalAlignment.Center };
+        Button terminal = Icons.Button(Icons.Terminal, "Terminal : l'écran du terminal de l'onglet, pour ses menus");
+        terminal.Click += async (_, _) => await OpenTerminalAsync().ConfigureAwait(true);
+        StackPanel titles = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Look.Space1, 0, Look.Space2, 0) };
         titles.Children.Add(_title);
         titles.Children.Add(_subtitle.Paint(TextBlock.ForegroundProperty, Palette.Secondary));
-        Grid header = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), Margin = new Thickness(12, 10, 12, 6) };
+        Grid header = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), Margin = new Thickness(Look.Space1, Look.Space1, Look.Space1, Look.Space1) };
         header.Children.Add(_back);
         Grid.SetColumn(titles, 1);
         header.Children.Add(titles);
         Grid.SetColumn(terminal, 2);
         header.Children.Add(terminal);
         Button menu = MenuButton();
-        menu.Margin = new Thickness(8, 0, 0, 0);
         Grid.SetColumn(menu, 3);
         header.Children.Add(menu);
         Border bar = new Border { Child = header, BorderThickness = new Thickness(0, 0, 0, 1) }.Paint(Border.BorderBrushProperty, Palette.Stroke);
@@ -302,20 +335,36 @@ public sealed class MainView : UserControl
         _send.Click += async (_, _) => await SendAsync().ConfigureAwait(true);
         _prompt.TextChanged += (_, _) => UpdateSend();
         _prompt.AddHandler(KeyDownEvent, OnPromptKey, RoutingStrategies.Tunnel);
-        ToolTip.SetTip(_attach, "Joindre des images");
         _attach.Click += async (_, _) => await PickImagesAsync().ConfigureAwait(true);
-        Grid input = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
-        input.Children.Add(_attach);
+        _stop.Click += async (_, _) => await StopAsync().ConfigureAwait(true);
+        // One rounded shape holds the field and its buttons, as in a messaging app: the paper clip on the left,
+        // Stop then the round send button on the right.
+        _attach.VerticalAlignment = VerticalAlignment.Bottom;
+        Grid row = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto") };
+        row.Children.Add(_attach);
         Grid.SetColumn(_prompt, 1);
-        input.Children.Add(_prompt);
-        Grid.SetColumn(_send, 2);
-        input.Children.Add(_send);
-        StackPanel bottom = new() { MaxWidth = EntryView.ColumnWidth, Margin = new Thickness(16, 4, 16, 12) };
+        row.Children.Add(_prompt);
+        Grid.SetColumn(_stop, 2);
+        row.Children.Add(_stop);
+        Grid.SetColumn(_send, 3);
+        row.Children.Add(_send);
+        Border input = new Border
+        {
+            Child = row,
+            CornerRadius = new CornerRadius(Look.RadiusLarge),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(Look.Space1, 0, 0, 0),
+        }.Paint(Border.BackgroundProperty, Palette.Bubble).Paint(Border.BorderBrushProperty, Palette.Stroke);
+        _prompt.GotFocus += (_, _) => input.Paint(Border.BorderBrushProperty, Palette.Accent);
+        _prompt.LostFocus += (_, _) => input.Paint(Border.BorderBrushProperty, Palette.Stroke);
+        StackPanel bottom = new() { MaxWidth = EntryView.ColumnWidth, Margin = new Thickness(Look.Space3, Look.Space1, Look.Space3, Look.Space2) };
         bottom.Children.Add(_activity.Paint(TextBlock.ForegroundProperty, Palette.Accent));
         bottom.Children.Add(_promptCard);
         bottom.Children.Add(_thumbnails);
         bottom.Children.Add(input);
         bottom.Children.Add(_status.Paint(TextBlock.ForegroundProperty, Palette.Secondary));
+        _clearField.Click += async (_, _) => await ClearFieldAsync().ConfigureAwait(true);
+        bottom.Children.Add(_clearField);
         bottom.Children.Add(_statusLine.Paint(TextBlock.ForegroundProperty, Palette.Secondary));
         DockPanel.SetDock(bottom, Dock.Bottom);
         _conversationPane.Children.Add(bottom);
@@ -333,6 +382,7 @@ public sealed class MainView : UserControl
                 Dispatcher.UIThread.Post(() => _scroller.ScrollToEnd(), DispatcherPriority.Background);
             }
             ShowStickyPrompt();
+            ScheduleBackfill();
         };
         _sticky.PointerPressed += (_, _) => _stickyTarget?.BringIntoView();
         Panel view = new();
@@ -350,8 +400,8 @@ public sealed class MainView : UserControl
         MenuFlyout flyout = new();
         FillMenu(flyout);
         flyout.Opening += (_, _) => FillMenu(flyout);
-        Button button = new() { Content = "☰", FontSize = 16, Padding = new Thickness(12, 2, 12, 4), VerticalAlignment = VerticalAlignment.Center, Flyout = flyout };
-        ToolTip.SetTip(button, "Menu");
+        Button button = Icons.Button(Icons.Menu, "Menu");
+        button.Flyout = flyout;
         return button;
     }
 
@@ -362,7 +412,7 @@ public sealed class MainView : UserControl
         flyout.Items.Add(MenuEntry("Nouvel onglet", tab is not null, () => _ = RunWindowCommandAsync(services => services.Commands.OpenTabAsync(tab!.WindowId))));
         flyout.Items.Add(MenuEntry("Nouvelle fenêtre", true, () => _ = RunWindowCommandAsync(services => services.Commands.OpenWindowAsync())));
         flyout.Items.Add(new Separator());
-        flyout.Items.Add(MenuEntry("Afficher le terminal", tab is not null, () => _ = RunWindowCommandAsync(services => services.Commands.ShowTabAsync(tab!.Id))));
+        flyout.Items.Add(MenuEntry("Afficher le terminal", tab is not null, () => _ = OpenTerminalAsync()));
         flyout.Items.Add(MenuEntry("Écrire à la session", tab is not null, () =>
         {
             ShowConversationPane();
@@ -372,12 +422,12 @@ public sealed class MainView : UserControl
         flyout.Items.Add(new Separator());
         if (OperatingSystem.IsWindows())
         {
-            flyout.Items.Add(MenuEntry("Ouvrir ClaudeSessions", true, () => Launch(Path.Combine(AppContext.BaseDirectory, "ClaudeSessions.exe"))));
+            flyout.Items.Add(MenuEntry("Ouvrir ClaudeSessions", true, () => Launch(Sibling("ClaudeSessions.exe"))));
         }
         flyout.Items.Add(MenuEntry("Réveiller les sessions de ClaudeSessions", true, () => _ = RunWindowCommandAsync(services => services.Commands.WakeAllAsync())));
         if (OperatingSystem.IsWindows())
         {
-            flyout.Items.Add(MenuEntry("Consignes", true, () => Launch(Path.Combine(AppContext.BaseDirectory, "Consignes.exe"))));
+            flyout.Items.Add(MenuEntry("Consignes", true, () => Launch(Sibling("Consignes.exe"))));
         }
         flyout.Items.Add(new Separator());
         flyout.Items.Add(MenuEntry("Vérifier les mises à jour", true, () => _ = UpdateAsync()));
@@ -408,6 +458,14 @@ public sealed class MainView : UserControl
         }
     }
 
+    // A program installed with ClaudeSessions: Conversations runs from its own subfolder of the installation.
+    private static string Sibling(string executable)
+    {
+        string here = Path.Combine(AppContext.BaseDirectory, executable);
+        string above = Path.Combine(AppContext.BaseDirectory, "..", executable);
+        return File.Exists(here) || !File.Exists(above) ? here : Path.GetFullPath(above);
+    }
+
     private void Launch(string executable)
     {
         try
@@ -420,17 +478,112 @@ public sealed class MainView : UserControl
         }
     }
 
-    // ClaudeSessions asks its questions in its own window, on the computer: say so, since this may be a phone.
+    // Updates Conversations alone; ClaudeSessions and its sessions keep running, and update from their own menu.
+    // On the PC, Conversations does it itself; from another device, ClaudeSessions checks, this view asks, and
+    // ClaudeSessions compiles and has the installer replace the PC's Conversations.
     private async Task UpdateAsync()
     {
-        if (_services is not ConversationServices services)
+        if (_updating || _services is not ConversationServices services)
         {
             return;
         }
-        WindowOutcome outcome = await services.Commands.UpdateAsync().ConfigureAwait(true);
-        _status.Text = outcome == WindowOutcome.Done
-            ? "La mise à jour a démarré : ClaudeSessions pose ses questions dans sa fenêtre, sur le PC."
-            : outcome == WindowOutcome.NoSuchWindow ? "ClaudeSessions n'a aucune fenêtre ouverte pour poser ses questions." : Wording.Window(outcome);
+        _updating = true;
+        try
+        {
+            if (services.IsLocal && OperatingSystem.IsWindows())
+            {
+                await UpdateHereAsync().ConfigureAwait(true);
+                return;
+            }
+            _status.Text = "Vérification des mises à jour sur le PC…";
+            UpdateStatus? status = await services.Commands.CheckUpdateAsync().ConfigureAwait(true);
+            status = await FollowUpdateAsync(services, status, UpdateState.Checking).ConfigureAwait(true);
+            if (status is not { State: UpdateState.Available } found)
+            {
+                _status.Text = Wording.Update(status);
+                return;
+            }
+            if (!await ConfirmDialog.AskAsync(_root, "Mettre à jour Conversations ?", Wording.UpdateQuestion(found.Changes, found.UncommittedFiles, found.Head, onPc: true), "Mettre à jour").ConfigureAwait(true))
+            {
+                _status.Text = "";
+                return;
+            }
+            status = await services.Commands.ApplyUpdateAsync(found.Head, UpdateTarget.Conversations).ConfigureAwait(true);
+            if (status is null)
+            {
+                _status.Text = "Ce ClaudeSessions est trop ancien pour mettre à jour Conversations seule : mets-le à jour depuis son propre menu, sur le PC.";
+                return;
+            }
+            _status.Text = Wording.Update(status, UpdateTarget.Conversations);
+            status = await FollowUpdateAsync(services, status, UpdateState.Building).ConfigureAwait(true);
+            _status.Text = Wording.Update(status, UpdateTarget.Conversations);
+        }
+        catch (IOException exception)
+        {
+            _status.Text = exception.Message;
+        }
+        finally
+        {
+            _updating = false;
+        }
+    }
+
+    // On the PC: pulls and compares in WSL, asks, publishes while the app keeps running, then quits and lets
+    // install.ps1 replace Conversations alone and start it again, whatever version ClaudeSessions is.
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private async Task UpdateHereAsync()
+    {
+        if (SelfUpdater.Source is not InstallSource source)
+        {
+            _status.Text = "Cette installation ne vient pas d'un dépôt WSL : relance install.ps1 depuis le dépôt pour activer la mise à jour.";
+            return;
+        }
+        string wsl = new AppSettings().WslExecutable;
+        _status.Text = $"Vérification des mises à jour : git pull dans {source.RepoPath}…";
+        (UpdateCheck? check, string failure) = await SelfUpdater.CheckAsync(wsl, source).ConfigureAwait(true);
+        if (check is null)
+        {
+            _status.Text = "La vérification a échoué : " + Wording.Cut(failure, 600);
+            return;
+        }
+        if (check.IsInstalled(SelfUpdater.InstalledRevision))
+        {
+            _status.Text = Wording.Update(UpdateStatus.Of(UpdateState.UpToDate) with { Head = check.Head });
+            return;
+        }
+        if (!await ConfirmDialog.AskAsync(_root, "Mettre à jour Conversations ?", Wording.UpdateQuestion(check.Changes, check.UncommittedFiles, check.Head, onPc: false), "Mettre à jour").ConfigureAwait(true))
+        {
+            _status.Text = "";
+            return;
+        }
+        _status.Text = "Compilation de la nouvelle version… (une minute ou deux)";
+        WslRun build = await SelfUpdater.PublishAsync(wsl, source).ConfigureAwait(true);
+        if (!build.Succeeded)
+        {
+            _status.Text = "La compilation a échoué ; Conversations garde sa version. " + Wording.Cut(build.Tail, 600);
+            return;
+        }
+        if (SelfUpdater.StartInstaller(source, "Conversations", waitForExit: true) is string error)
+        {
+            _status.Text = "L'installeur n'a pas démarré ; Conversations garde sa version. " + error;
+            return;
+        }
+        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            desktop.Shutdown();
+        }
+    }
+
+    // Reads where the update stands every two seconds while it stays at a step, ten minutes at most.
+    private static async Task<UpdateStatus?> FollowUpdateAsync(ConversationServices services, UpdateStatus? status, UpdateState step)
+    {
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        while (status?.State == step && System.Diagnostics.Stopwatch.GetElapsedTime(start) < TimeSpan.FromMinutes(10))
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2)).ConfigureAwait(true);
+            status = await services.Commands.ReadUpdateStatusAsync().ConfigureAwait(true);
+        }
+        return status;
     }
 
     // Side by side when there is room; one pane at a time on a narrow screen.
@@ -529,9 +682,12 @@ public sealed class MainView : UserControl
         foreach (IGrouping<int, ConversationTab> window in tabs.GroupBy(tab => tab.Window))
         {
             WindowId windowId = window.First().WindowId;
-            Grid header = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(8, 12, 0, 4) };
-            header.Children.Add(new TextBlock { Text = $"Fenêtre {window.Key}", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-            Button add = new() { Content = "+", FontSize = 14, Padding = new Thickness(10, 0, 10, 2) };
+            // A discreet caption per window, as the sections of a settings page.
+            Grid header = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(Look.Space2 + 2, Look.Space4, 0, Look.Space1) };
+            header.Children.Add(new TextBlock { Text = $"FENÊTRE {window.Key}", FontSize = Look.CaptionSize - 1, FontWeight = FontWeight.SemiBold, LetterSpacing = 0.8, VerticalAlignment = VerticalAlignment.Center }.Paint(TextBlock.ForegroundProperty, Palette.Tertiary));
+            Button add = new() { Content = "+", FontSize = 18, Padding = new Thickness(10, 0, 10, 2) };
+            add.Classes.Add(Look.TextButton);
+            add.Paint(ForegroundProperty, Palette.Secondary);
             ToolTip.SetTip(add, "Nouvel onglet dans cette fenêtre");
             add.Click += async (_, _) => await RunWindowCommandAsync(services => services.Commands.OpenTabAsync(windowId)).ConfigureAwait(true);
             Grid.SetColumn(add, 1);
@@ -555,9 +711,9 @@ public sealed class MainView : UserControl
     private Button TabButton(ConversationTab tab)
     {
         StackPanel texts = new();
-        texts.Children.Add(new TextBlock { Text = tab.Title, TextTrimming = TextTrimming.CharacterEllipsis });
-        texts.Children.Add(new TextBlock { Text = Wording.FolderName(tab.Cwd), FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis }.Paint(TextBlock.ForegroundProperty, Palette.Secondary));
-        TextBlock dot = new TextBlock { Text = "●", FontSize = 10, Margin = new Thickness(0, 4, 8, 0), VerticalAlignment = VerticalAlignment.Top, Tag = "dot" }.Paint(TextBlock.ForegroundProperty, Palette.Accent);
+        texts.Children.Add(new TextBlock { Text = tab.Title, FontSize = Look.BodySize, FontWeight = FontWeight.Medium, TextTrimming = TextTrimming.CharacterEllipsis });
+        texts.Children.Add(new TextBlock { Text = Wording.FolderName(tab.Cwd), FontSize = Look.CaptionSize, Margin = new Thickness(0, 1, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis }.Paint(TextBlock.ForegroundProperty, Palette.Tertiary));
+        TextBlock dot = new TextBlock { Text = "●", FontSize = 10, Width = 14, Margin = new Thickness(0, 5, 6, 0), VerticalAlignment = VerticalAlignment.Top, Tag = "dot" }.Paint(TextBlock.ForegroundProperty, Palette.Accent);
         DockPanel content = new();
         DockPanel.SetDock(dot, Dock.Left);
         content.Children.Add(dot);
@@ -567,9 +723,10 @@ public sealed class MainView : UserControl
             Content = content,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left,
-            Padding = new Thickness(10, 6, 10, 6),
+            Padding = new Thickness(Look.Space2, Look.Space2, Look.Space3, Look.Space2),
             Margin = new Thickness(0, 1, 0, 1),
             Background = Brushes.Transparent,
+            CornerRadius = new CornerRadius(Look.RadiusMedium),
         };
         button.Click += async (_, _) => await SelectAsync(tab.Id).ConfigureAwait(true);
         return button;
@@ -772,6 +929,8 @@ public sealed class MainView : UserControl
         _status.Text = "";
         _shownSession = null;
         _activity.IsVisible = false;
+        _stop.IsVisible = false;
+        _clearField.IsVisible = false;
         _shownAwaits = false;
         ShowPromptCard(null);
         _ = RefreshPromptCardAsync();
@@ -781,7 +940,7 @@ public sealed class MainView : UserControl
         if (_current.TryGetValue(tabId, out ConversationTab? tab))
         {
             // Never the previous tab's conversation under this one's title: empty, then the end, then the whole.
-            ShowEmpty("Chargement…");
+            ShowEmpty(EntryView.Skeleton());
             _title.Text = tab.Title;
             _subtitle.Text = Wording.FolderName(tab.Cwd);
             await ShowRecentAsync(tab).ConfigureAwait(true);
@@ -799,7 +958,8 @@ public sealed class MainView : UserControl
         try
         {
             Conversation? recent = await Task.Run(() => services.Recent.ReadRecentAsync(tab.Session)).ConfigureAwait(true);
-            if (_selected == tab.Id && _shownSession != tab.Session && recent is { Entries.Count: > 0 })
+            // While a rewind cuts the view, the end of the transcript would show the old branch.
+            if (_selected == tab.Id && _shownSession != tab.Session && recent is { Entries.Count: > 0 } && !_rewinds.Holds(tab.Id))
             {
                 ShowConversation(tab, recent, partial: true);
                 ShowActivity(recent);
@@ -852,6 +1012,9 @@ public sealed class MainView : UserControl
         {
             _activity.Text = Wording.Activity(progress, now);
         }
+        // A dialog has its own buttons in the card: Stop is for a turn under way.
+        _stop.IsVisible = progress is { AwaitsAnswer: false };
+        ExpirePending();
         bool awaits = progress is { AwaitsAnswer: true };
         if (awaits != _shownAwaits)
         {
@@ -903,40 +1066,196 @@ public sealed class MainView : UserControl
         int prompts = conversation?.Entries.OfType<UserPrompt>().Count() ?? 0;
         _subtitle.Text = partial ? Wording.FolderName(tab.Cwd) : $"{Wording.FolderName(tab.Cwd)} · {prompts} message{(prompts > 1 ? "s" : "")}";
         IReadOnlyList<ConversationEntry> entries = conversation?.Entries ?? [];
+        if (!partial)
+        {
+            _readEntries = entries;
+            entries = _rewinds.Apply(tab.Id, tab.Session, entries);
+        }
         _shownList = entries;
-        bool reset = tab.Session != _shownSession || entries.Count < _firstShown || _shownPartial != partial;
+        // The whole transcript after its end: the entries drawn from the end stay, renumbered from the end.
+        bool joins = tab.Session == _shownSession && _shownPartial && !partial;
+        int joined = joins ? Joined(entries) : -1;
+        bool reset = tab.Session != _shownSession || entries.Count < _firstShown || (_shownPartial != partial && !joins)
+            || (joins && (joined < 0 || joined < entries.Count - Wording.MaxEntries));
         _shownPartial = partial;
         if (reset)
         {
             Reset(tab.Session, entries.Count);
             _stickToBottom = true;
         }
+        else if (joins)
+        {
+            _firstShown = joined;
+            _floor = Math.Max(0, entries.Count - Wording.MaxEntries);
+            ShowHiddenNotice();
+        }
         bool changed = Update(entries);
         _shownEntries = entries.Count;
+        if (joins && !reset)
+        {
+            OfferRewinds();
+            Dispatcher.UIThread.Post(FillView, DispatcherPriority.Background);
+        }
+        ScheduleBackfill();
         if (!changed && !reset)
         {
             return;
         }
         SettlePending(entries);
-        if (_stickToBottom)
+        if (reset)
+        {
+            Dispatcher.UIThread.Post(Reveal, DispatcherPriority.Background);
+        }
+        else if (_stickToBottom)
         {
             Dispatcher.UIThread.Post(() => _scroller.ScrollToEnd(), DispatcherPriority.Background);
         }
     }
 
+    // Only the last entries are drawn at first, hidden until they are in place; the older ones come when the user
+    // scrolls up to them.
     private void Reset(SessionId session, int count)
     {
+        _scroller.Opacity = 0;
         _shownSession = session;
         _entries.Children.Clear();
         _drawn.Clear();
         _sticky.IsVisible = false;
         _stickyPrompt = null;
         _empty = null;
-        _pending = null;
-        _firstShown = Math.Max(0, count - Wording.MaxEntries);
-        if (_firstShown > 0)
+        _hiddenNotice = null;
+        _pending.Clear();
+        _floor = Math.Max(0, count - Wording.MaxEntries);
+        _firstShown = Math.Max(_floor, count - FirstBatch);
+        ShowHiddenNotice();
+    }
+
+    // Where the first entry drawn from the end of the transcript sits in the whole one, or -1. That end may lag
+    // behind the file, so the whole transcript can hold entries after its last one: the latest match wins. When the
+    // first entry drawn was cut by the start of that end, the second one is looked for, and the first is let go for
+    // the backfill to draw whole: a single change at the top would otherwise draw every entry again.
+    private int Joined(IReadOnlyList<ConversationEntry> entries)
+    {
+        for (int reference = 0; reference < Math.Min(2, _drawn.Count); reference++)
         {
-            _entries.Children.Add(EntryView.Secondary($"Les {_firstShown} premières entrées ne sont pas affichées ; elles restent dans le terminal."));
+            for (int position = _firstShown + entries.Count - _shownEntries + reference; position >= _firstShown + reference; position--)
+            {
+                if (position < entries.Count && Wording.Signature(entries[position], Wording.IsFinal(entries, position)) == _drawn[reference].Signature)
+                {
+                    if (reference > 0)
+                    {
+                        _entries.Children.Remove(_drawn[0].Control);
+                        _drawn.RemoveAt(0);
+                    }
+                    return position;
+                }
+            }
+        }
+        return -1;
+    }
+
+    // Says, at the top, that the oldest entries of a long transcript are not drawn. The end of a transcript, read
+    // apart, does not know how many entries come before it.
+    private void ShowHiddenNotice()
+    {
+        if (_hiddenNotice is not null)
+        {
+            _entries.Children.Remove(_hiddenNotice);
+            _hiddenNotice = null;
+        }
+        if (_floor > 0 && !_shownPartial)
+        {
+            _hiddenNotice = EntryView.Secondary($"Les {_floor} premières entrées ne sont pas affichées ; elles restent dans le terminal.");
+            _entries.Children.Insert(0, _hiddenNotice);
+        }
+    }
+
+    // The questions drawn from the end of the transcript get their menu once the whole one has come.
+    private void OfferRewinds()
+    {
+        for (int index = 0; index < _drawn.Count; index++)
+        {
+            if (_shownList[_firstShown + index] is UserPrompt prompt)
+            {
+                OfferRewind(_drawn[index].Control, _firstShown + index, prompt);
+            }
+        }
+    }
+
+    // Shows the conversation once in place: enough entries to fill the view twice, scrolled to the end, so that
+    // nothing moves in sight.
+    private void Reveal()
+    {
+        _scroller.UpdateLayout();
+        FillView();
+        _scroller.ScrollToEnd();
+        _scroller.UpdateLayout();
+        _scroller.Opacity = 1;
+    }
+
+    // Draws older entries until the view holds two screens, so that the first scroll up finds some.
+    private void FillView()
+    {
+        _scroller.UpdateLayout();
+        while (CanDrawOlder && _scroller.Extent.Height < _scroller.Viewport.Height * 2)
+        {
+            DrawOlder();
+        }
+    }
+
+    private bool CanDrawOlder => _firstShown > _floor && _drawn.Count > 0;
+
+    // Within a screen of the top of what is drawn. Not over the end of a transcript read apart, beyond filling the
+    // view: its first entries may be cut, and the whole one comes soon.
+    private bool NearTop => !_shownPartial && _scroller.Offset.Y < _scroller.Viewport.Height;
+
+    private void ScheduleBackfill()
+    {
+        if (!_backfillPosted && CanDrawOlder && NearTop)
+        {
+            _backfillPosted = true;
+            Dispatcher.UIThread.Post(Backfill, DispatcherPriority.Background);
+        }
+    }
+
+    // While the user scrolls up near the top, a batch of older entries at a time.
+    private void Backfill()
+    {
+        _backfillPosted = false;
+        if (CanDrawOlder && NearTop)
+        {
+            DrawOlder();
+            ScheduleBackfill();
+        }
+    }
+
+    // Draws older entries above the first one drawn, for a share of a frame's time rather than a count, since an
+    // entry may be a long code block or a group of tools. Then moves the view by the height added, so that what is
+    // in sight stays in place.
+    private void DrawOlder()
+    {
+        Control anchor = _drawn[0].Control;
+        _scroller.UpdateLayout();
+        Point? before = anchor.TranslatePoint(default, _scroller);
+        int at = _hiddenNotice is null ? 0 : 1;
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        do
+        {
+            int index = --_firstShown;
+            bool final = Wording.IsFinal(_shownList, index);
+            Control control = EntryView.Of(_shownList[index], final);
+            if (_shownList[index] is UserPrompt prompt && !_shownPartial)
+            {
+                OfferRewind(control, index, prompt);
+            }
+            _entries.Children.Insert(at, control);
+            _drawn.Insert(0, (Wording.Signature(_shownList[index], final), control));
+        }
+        while (_firstShown > _floor && System.Diagnostics.Stopwatch.GetElapsedTime(start) < BatchBudget);
+        _scroller.UpdateLayout();
+        if (before is Point from && anchor.TranslatePoint(default, _scroller) is Point to)
+        {
+            _scroller.Offset = new Vector(_scroller.Offset.X, _scroller.Offset.Y + to.Y - from.Y);
         }
     }
 
@@ -996,14 +1315,18 @@ public sealed class MainView : UserControl
             _entries.Children.Remove(_empty);
             _empty = null;
         }
-        if (_pending is { Bubble: Control pendingBubble })
+        foreach (PendingMessage pending in _pending)
         {
-            _entries.Children.Remove(pendingBubble);
+            _entries.Children.Remove(pending.Bubble);
         }
         for (int index = _firstShown + first; index < entries.Count; index++)
         {
             bool final = Wording.IsFinal(entries, index);
             Control control = EntryView.Of(entries[index], final);
+            if (entries[index] is UserPrompt prompt && !_shownPartial)
+            {
+                OfferRewind(control, index, prompt);
+            }
             _entries.Children.Add(control);
             _drawn.Add((Wording.Signature(entries[index], final), control));
         }
@@ -1032,14 +1355,22 @@ public sealed class MainView : UserControl
 
     private void ShowEmpty(string text)
     {
+        ShowEmpty(EntryView.Secondary(text));
+    }
+
+    // In place of the conversation: a sentence, or the shapes standing for one being read.
+    private void ShowEmpty(Control placeholder)
+    {
         _title.Text = "";
         _subtitle.Text = "";
         _entries.Children.Clear();
         _drawn.Clear();
+        _hiddenNotice = null;
+        _scroller.Opacity = 1;
         _shownSession = null;
         _sticky.IsVisible = false;
         _stickyPrompt = null;
-        _empty = EntryView.Secondary(text);
+        _empty = placeholder;
         _entries.Children.Add(_empty);
     }
 
@@ -1051,6 +1382,11 @@ public sealed class MainView : UserControl
             e.Handled = true;
             _ = SendAsync();
         }
+        else if ((e.Key == Key.V && e.KeyModifiers == KeyModifiers.Control) || (e.Key == Key.Insert && e.KeyModifiers == KeyModifiers.Shift))
+        {
+            e.Handled = true;
+            _ = PasteAsync();
+        }
     }
 
     private async Task SendAsync()
@@ -1060,6 +1396,13 @@ public sealed class MainView : UserControl
         {
             return;
         }
+        if (text is "/rewind" or "/checkpoint" && _images.Count == 0)
+        {
+            _prompt.Text = "";
+            await RewindAsync(null).ConfigureAwait(true);
+            return;
+        }
+        bool follow = false;
         _sending = true;
         _send.IsEnabled = false;
         _status.Text = _images.Count == 0 ? "Envoi…" : "Envoi des images…";
@@ -1077,8 +1420,11 @@ public sealed class MainView : UserControl
                 paths.Add(await drop.SaveAsync(image.Data, image.Extension).ConfigureAwait(true));
             }
             text = ImagePrompt.Append(text, paths);
+            // Counted before sending: the transcript may record the message, and the view draw it, before the answer.
+            int entriesAtSend = _shownEntries;
             PromptOutcome outcome = await services.Commands.SendPromptAsync(tabId, text).ConfigureAwait(true);
             _status.Text = Wording.Sent(outcome);
+            _clearField.IsVisible = outcome is PromptOutcome.FieldNotEmpty or PromptOutcome.NotSubmitted;
             if (outcome is PromptOutcome.Sent or PromptOutcome.SentToMenu)
             {
                 _prompt.Text = "";
@@ -1088,9 +1434,13 @@ public sealed class MainView : UserControl
                 ShowThumbnails();
                 if (outcome == PromptOutcome.Sent && !text.StartsWith('/'))
                 {
-                    ShowPending(tabId, text);
+                    ShowPending(tabId, text, entriesAtSend);
                 }
-                await FollowSentAsync(tabId).ConfigureAwait(true);
+                if (outcome == PromptOutcome.SentToMenu)
+                {
+                    _ = OpenTerminalAsync();
+                }
+                follow = true;
             }
         }
         catch (IOException exception)
@@ -1101,6 +1451,11 @@ public sealed class MainView : UserControl
         {
             _sending = false;
             UpdateSend();
+        }
+        // Once ClaudeSessions took the message, the next one can be written and sent while this one is followed.
+        if (follow)
+        {
+            await FollowSentAsync(tabId).ConfigureAwait(true);
         }
     }
 
@@ -1125,39 +1480,84 @@ public sealed class MainView : UserControl
         }).ConfigureAwait(true);
         foreach (IStorageFile file in files)
         {
-            try
-            {
-                using MemoryStream copy = new();
-                await using (Stream stream = await file.OpenReadAsync().ConfigureAwait(true))
-                {
-                    await stream.CopyToAsync(copy).ConfigureAwait(true);
-                }
-                byte[] data = copy.ToArray();
-                string? extension = ImagePrompt.ExtensionOf(data);
-                if (extension is null)
-                {
-                    _status.Text = $"{file.Name} : format non pris en charge (PNG, JPEG, GIF, WebP ou BMP).";
-                    continue;
-                }
-                if (data.Length > Adapters.Bridge.BridgeServer.MaxImageBytes)
-                {
-                    _status.Text = $"{file.Name} dépasse {Adapters.Bridge.BridgeServer.MaxImageBytes / 1024 / 1024} Mo.";
-                    continue;
-                }
-                using MemoryStream decode = new(data);
-                _images = [.. _images, new Attachment(data, extension, Bitmap.DecodeToHeight(decode, 72))];
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
-            {
-                _status.Text = $"{file.Name} n'a pas pu être lu : {exception.Message}";
-            }
-            finally
-            {
-                file.Dispose();
-            }
+            await AddImageFileAsync(file).ConfigureAwait(true);
         }
         ShowThumbnails();
         UpdateSend();
+    }
+
+    // Ctrl+V with an image in the clipboard, a screenshot or image files copied, joins them as the paper clip does;
+    // anything else is pasted in the field as usual.
+    private async Task PasteAsync()
+    {
+        if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
+        {
+            return;
+        }
+        IStorageItem[]? items = await clipboard.TryGetFilesAsync().ConfigureAwait(true);
+        IStorageFile[] images = [.. (items ?? []).OfType<IStorageFile>().Where(file => ImageExtensions.Contains(Path.GetExtension(file.Name)))];
+        if (images.Length > 0)
+        {
+            foreach (IStorageFile file in images)
+            {
+                await AddImageFileAsync(file).ConfigureAwait(true);
+            }
+        }
+        else if (items is not { Length: > 0 } && await clipboard.TryGetBitmapAsync().ConfigureAwait(true) is Bitmap bitmap)
+        {
+            using (bitmap)
+            {
+                using MemoryStream png = new();
+                bitmap.Save(png, new PngBitmapEncoderOptions());
+                AddImage("L'image collée", png.ToArray());
+            }
+        }
+        else
+        {
+            _prompt.Paste();
+            return;
+        }
+        ShowThumbnails();
+        UpdateSend();
+    }
+
+    private async Task AddImageFileAsync(IStorageFile file)
+    {
+        try
+        {
+            using MemoryStream copy = new();
+            await using (Stream stream = await file.OpenReadAsync().ConfigureAwait(true))
+            {
+                await stream.CopyToAsync(copy).ConfigureAwait(true);
+            }
+            AddImage(file.Name, copy.ToArray());
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+        {
+            _status.Text = $"{file.Name} n'a pas pu être lu : {exception.Message}";
+        }
+        finally
+        {
+            file.Dispose();
+        }
+    }
+
+    // Checks an image's format and size, then keeps it with a thumbnail; the caller shows the thumbnails.
+    private void AddImage(string name, byte[] data)
+    {
+        string? extension = ImagePrompt.ExtensionOf(data);
+        if (extension is null)
+        {
+            _status.Text = $"{name} : format non pris en charge (PNG, JPEG, GIF, WebP ou BMP).";
+            return;
+        }
+        if (data.Length > Adapters.Bridge.BridgeServer.MaxImageBytes)
+        {
+            _status.Text = $"{name} dépasse {Adapters.Bridge.BridgeServer.MaxImageBytes / 1024 / 1024} Mo.";
+            return;
+        }
+        using MemoryStream decode = new(data);
+        _images = [.. _images, new Attachment(data, extension, Bitmap.DecodeToHeight(decode, 72))];
     }
 
     private void ShowThumbnails()
@@ -1185,46 +1585,215 @@ public sealed class MainView : UserControl
     private sealed record Attachment(byte[] Data, string Extension, Bitmap Thumbnail);
 
     // The message just sent, shown at once in grey until Claude Code writes it to the transcript.
-    private void ShowPending(TabId tabId, string text)
+    private void ShowPending(TabId tabId, string text, int entriesAtSend)
     {
-        if (_pending is { Bubble: Control old })
+        // Already drawn from the transcript while the answer came: no grey copy under it.
+        if (_selected == tabId && Recorded(_shownList, text, entriesAtSend))
         {
-            _entries.Children.Remove(old);
+            return;
         }
         Border bubble = EntryView.Bubble(text, pending: true);
-        _pending = (tabId, text, _shownEntries, bubble);
+        _pending.Add(new PendingMessage(tabId, text, entriesAtSend, bubble, Stopwatch.GetTimestamp()));
         _entries.Children.Add(bubble);
         _stickToBottom = true;
         Dispatcher.UIThread.Post(() => _scroller.ScrollToEnd(), DispatcherPriority.Background);
     }
 
-    // Keeps the pending message last while new entries are drawn, and drops it once its prompt shows up.
+    // Keeps the pending messages last while new entries are drawn, and drops each one once its prompt shows up, or
+    // when another tab is shown.
     private void SettlePending(IReadOnlyList<ConversationEntry> entries)
     {
-        if (_pending is not { } pending)
+        for (int index = _pending.Count - 1; index >= 0; index--)
         {
-            return;
+            PendingMessage pending = _pending[index];
+            _entries.Children.Remove(pending.Bubble);
+            if (pending.Tab != _selected || Recorded(entries, pending.Text, pending.EntriesAtSend))
+            {
+                _pending.RemoveAt(index);
+            }
         }
-        _entries.Children.Remove(pending.Bubble);
-        if (pending.Tab != _selected || entries.Skip(pending.EntriesAtSend).OfType<UserPrompt>().Any(prompt => ImagePrompt.SameMessage(prompt.Text, pending.Text)))
+        foreach (PendingMessage pending in _pending)
         {
-            _pending = null;
-            return;
+            _entries.Children.Add(pending.Bubble);
         }
-        _entries.Children.Add(pending.Bubble);
     }
+
+    // Whether a message sent shows among the prompts recorded since it left. A rewind may have made the conversation
+    // shorter than when the message left: then any prompt counts.
+    private static bool Recorded(IReadOnlyList<ConversationEntry> entries, string text, int entriesAtSend)
+    {
+        int from = entries.Count >= entriesAtSend ? entriesAtSend : 0;
+        return entries.Skip(from).OfType<UserPrompt>().Any(prompt => ImagePrompt.SameMessage(prompt.Text, text));
+    }
+
+    // A message still missing a while after it left, with Claude idle, did not reach the session: the line under the
+    // field says so, rather than a grey bubble staying forever.
+    private void ExpirePending()
+    {
+        for (int index = _pending.Count - 1; index >= 0; index--)
+        {
+            PendingMessage pending = _pending[index];
+            if (Stopwatch.GetElapsedTime(pending.SentAt) > PendingPatience && !_activity.IsVisible)
+            {
+                _entries.Children.Remove(pending.Bubble);
+                _pending.RemoveAt(index);
+                _status.Text = Wording.NotArrived(pending.Text);
+            }
+        }
+    }
+
+    // A message sent but not yet seen in the transcript, with its bubble and when it left.
+    private sealed record PendingMessage(TabId Tab, string Text, int EntriesAtSend, Control Bubble, long SentAt);
 
     private async Task FollowSentAsync(TabId tabId)
     {
         for (int round = 0; round < FollowRounds && _selected == tabId; round++)
         {
             await RefreshConversationAsync().ConfigureAwait(true);
-            if (_pending is null && round > 0)
+            if (_pending.Count == 0 && round > 0)
             {
                 return;
             }
             await Task.Delay(FollowDelay).ConfigureAwait(true);
         }
+    }
+
+    // Shows the screen of the shown tab's terminal over the view, with the keys of a menu, until it is closed.
+    private async Task OpenTerminalAsync()
+    {
+        if (_terminalOpen || _selected is not TabId tabId || _services is not ConversationServices services)
+        {
+            return;
+        }
+        _terminalOpen = true;
+        try
+        {
+            string title = _current.TryGetValue(tabId, out ConversationTab? tab) ? tab.Title : "";
+            await TerminalPanel.ShowAsync(
+                _root,
+                title,
+                () => services.Commands.ReadScreenAsync(tabId),
+                key => services.Commands.SendKeyAsync(tabId, key),
+                text => services.Commands.TypeAsync(tabId, text)).ConfigureAwait(true);
+        }
+        finally
+        {
+            _terminalOpen = false;
+        }
+    }
+
+    // Empties the field of the shown tab's terminal, which kept a message from going; the draft stays here, to send again.
+    private async Task ClearFieldAsync()
+    {
+        if (_selected is not TabId tabId || _services is not ConversationServices services)
+        {
+            return;
+        }
+        try
+        {
+            PromptOutcome outcome = await services.Commands.SendKeyAsync(tabId, SessionKey.ClearField).ConfigureAwait(true);
+            _clearField.IsVisible = outcome != PromptOutcome.Sent;
+            _status.Text = outcome == PromptOutcome.Sent ? "Le champ du terminal est vidé : renvoie ton message." : Wording.Sent(outcome);
+        }
+        catch (IOException exception)
+        {
+            _status.Text = exception.Message;
+        }
+    }
+
+    // Sends Escape to the shown tab's session, which interrupts Claude as in the terminal.
+    private async Task StopAsync()
+    {
+        if (_selected is not TabId tabId || _services is not ConversationServices services)
+        {
+            return;
+        }
+        try
+        {
+            _status.Text = Wording.Stopped(await services.Commands.SendKeyAsync(tabId, SessionKey.Escape).ConfigureAwait(true));
+        }
+        catch (IOException exception)
+        {
+            _status.Text = exception.Message;
+        }
+    }
+
+    // A long press, or a right click, on one of the user's messages offers to go back to before it.
+    private void OfferRewind(Control bubble, int entry, UserPrompt prompt)
+    {
+        MenuItem rewind = new() { Header = "Revenir à avant ce message…" };
+        rewind.Click += async (_, _) => await RewindAsync(entry).ConfigureAwait(true);
+        MenuItem copy = new() { Header = "Copier le message" };
+        copy.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+            {
+                await clipboard.SetTextAsync(prompt.Text.Trim()).ConfigureAwait(true);
+            }
+        };
+        // Under the bubble, against its right edge, as the bubble itself sits.
+        MenuFlyout menu = new() { Items = { rewind, copy }, Placement = PlacementMode.BottomEdgeAlignedRight };
+        bubble.ContextFlyout = menu;
+        if (bubble is Border { Child: Control text })
+        {
+            text.ContextFlyout = menu;
+        }
+    }
+
+    // Asks where to go back to and what to restore, then has ClaudeSessions drive the /rewind menu of the session.
+    // The transcript keeps the old branch until the next message, so the view cuts it itself meanwhile.
+    private async Task RewindAsync(int? entry)
+    {
+        if (_selected is not TabId tabId || !_current.TryGetValue(tabId, out ConversationTab? tab) || _services is not ConversationServices services)
+        {
+            return;
+        }
+        if (_shownPartial || _shownSession != tab.Session)
+        {
+            _status.Text = "La conversation se charge encore ; réessaie dans un instant.";
+            return;
+        }
+        List<(int Entry, UserPrompt Prompt)> prompts = [.. RewindCuts.PromptsOf(_shownList)];
+        if (prompts.Count == 0)
+        {
+            _status.Text = "Cette conversation n'a aucun message où revenir.";
+            return;
+        }
+        if (_stop.IsVisible)
+        {
+            _status.Text = "Claude travaille : attends la fin du tour, ou arrête-le avec Stop, avant de revenir en arrière.";
+            return;
+        }
+        int selected = entry is int wanted ? prompts.FindIndex(prompt => prompt.Entry == wanted) : prompts.Count - 1;
+        (int Index, RewindMode Mode)? choice = await RewindDialog.AskAsync(_root, [.. prompts.Select(prompt => prompt.Prompt)], selected < 0 ? prompts.Count - 1 : selected).ConfigureAwait(true);
+        if (choice is not (int chosen, RewindMode mode) || _selected != tabId)
+        {
+            return;
+        }
+        UserPrompt target = prompts[chosen].Prompt;
+        _status.Text = "Retour en arrière…";
+        RewindOutcome outcome;
+        try
+        {
+            outcome = await services.Commands.RewindAsync(tabId, target.Text, prompts.Count - chosen, mode).ConfigureAwait(true);
+        }
+        catch (IOException exception)
+        {
+            _status.Text = exception.Message;
+            return;
+        }
+        _status.Text = Wording.Rewound(outcome, mode);
+        if (outcome != RewindOutcome.Done || mode == RewindMode.Code)
+        {
+            return;
+        }
+        _rewinds.Record(tabId, tab.Session, prompts[chosen].Entry, _readEntries);
+        if (_selected == tabId && (_prompt.Text ?? "").Trim().Length == 0)
+        {
+            _prompt.Text = target.Text;
+            _prompt.CaretIndex = _prompt.Text.Length;
+        }
+        await RefreshConversationAsync().ConfigureAwait(true);
     }
 
     private async Task RunWindowCommandAsync(Func<ConversationServices, Task<WindowOutcome>> command)

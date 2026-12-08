@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Linq;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Interactivity;
@@ -12,9 +13,9 @@ using Avalonia.VisualTree;
 namespace ClaudeSessions.Conversations.Desktop;
 
 /// <summary>
-/// For development: <c>--snapshot &lt;png&gt; [--size &lt;w&gt;x&lt;h&gt;] [--tab &lt;n&gt;]</c> sizes the window, selects the
-/// n-th tab, waits for the conversation, saves the window as an image and quits, so that a layout can be looked at
-/// without a screen, the phone's width included.
+/// For development: <c>--snapshot &lt;png&gt; [--size &lt;w&gt;x&lt;h&gt;] [--tab &lt;n&gt;] [--dark] [--rewind]</c> sizes the
+/// window, selects the n-th tab, waits for the conversation, opens the rewind dialog if asked, saves the window as
+/// an image and quits, so that a layout can be looked at without a screen, the phone's width and dark look included.
 /// </summary>
 internal static class Snapshot
 {
@@ -30,6 +31,12 @@ internal static class Snapshot
         string path = args[index + 1];
         (double width, double height) = SizeOf(args);
         int tab = ValueAfter(args, "--tab") is string number ? int.Parse(number, CultureInfo.InvariantCulture) : 0;
+        bool rewind = args.Contains("--rewind");
+        if (args.Contains("--dark") && Application.Current is Application application)
+        {
+            // The phone's look: dark whatever the system's mode.
+            application.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
+        }
         int ticks = 0;
         DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
         timer.Tick += (_, _) =>
@@ -48,6 +55,17 @@ internal static class Snapshot
             {
                 Button? button = window.GetVisualDescendants().OfType<Button>().Where(candidate => candidate.Content is DockPanel).Skip(tab - 1).FirstOrDefault();
                 button?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
+            if (ticks == 7 && rewind)
+            {
+                // "/rewind" never leaves the app: it opens the dialog, the one to look at.
+                TextBox? field = window.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(candidate => candidate.PlaceholderText == "Écrire à la session");
+                Button? send = window.GetVisualDescendants().OfType<Button>().FirstOrDefault(candidate => AutomationProperties.GetName(candidate) == "Envoyer");
+                if (field is not null && send is not null)
+                {
+                    field.Text = "/rewind";
+                    send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
             }
             if (ticks == 9)
             {

@@ -39,8 +39,11 @@ public sealed record ConversationServices(
     /// <returns>The services.</returns>
     public static ConversationServices Local(BridgeRoots roots, ISessionCommands commands)
     {
-        return Of(roots, LocalFileAccess.Instance, commands);
+        return Of(roots, LocalFileAccess.Instance, commands) with { IsLocal = true };
     }
+
+    /// <summary>Gets whether the files read are those of this computer, where ClaudeSessions runs.</summary>
+    public bool IsLocal { get; init; }
 
     /// <summary>Reads the files of the computer running ClaudeSessions through the bridge, and sends the commands there.</summary>
     /// <param name="connection">The connection to the bridge.</param>

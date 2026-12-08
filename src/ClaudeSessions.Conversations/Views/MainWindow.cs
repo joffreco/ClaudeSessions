@@ -68,8 +68,10 @@ internal sealed class MainWindow : Window
     private readonly Dictionary<TabId, string?> _runningTools = [];
     // When Escape was last sent, to read a second press soon after as the double Escape of Claude Code.
     private long _lastEscape;
+    // The window of a tab's terminal, for its menus; one at a time.
+    private TerminalWindow? _terminalWindow;
     // Where each tab's session went back to, until its transcript moves on: the transcript keeps the old branch.
-    private readonly Dictionary<TabId, RewindPoint> _rewinds = [];
+    private readonly RewindCuts _rewinds = new();
     // The entries read from the selected tab's transcript, and those shown, fewer after a rewind.
     private IReadOnlyList<ConversationEntry> _readEntries = [];
     private IReadOnlyList<ConversationEntry> _shownList = [];
@@ -94,6 +96,10 @@ internal sealed class MainWindow : Window
     private readonly TextBlock _detailTitle = new() { FontSize = 22, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _detailLine = new() { Margin = new Thickness(0, 2, 0, 0) };
     private readonly TextBox _prompt = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 64, MaxHeight = 220, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    // Shown when a message could not go because the terminal's field held text: empties that field.
+    private readonly Button _clearField = new() { Content = "Vider le champ du terminal", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0), Visibility = Visibility.Collapsed };
+    // Shown while Claude works: sends Escape to the session, which interrupts it, as in the terminal.
+    private readonly Button _stop = new() { Content = "Stop", Padding = new Thickness(16, 6, 16, 6), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(8, 0, 0, 0), Visibility = Visibility.Collapsed, ToolTip = "Interrompt Claude, comme Échap dans le terminal" };
     private readonly Button _send = new() { Content = "Envoyer", Padding = new Thickness(16, 6, 16, 6), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(8, 0, 0, 0), IsEnabled = false };
     private readonly TextBlock _status = new() { Margin = new Thickness(2, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
     private readonly DockPanel _conversationPanel;
@@ -526,7 +532,7 @@ internal sealed class MainWindow : Window
         titles.Children.Add(_detailTitle);
         titles.Children.Add(_detailLine);
         StackPanel actions = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
-        Button terminal = new() { Content = "Terminal", Margin = new Thickness(0, 0, 6, 0), ToolTip = "Affiche le terminal de l'onglet dans ClaudeSessions, pour ses menus et ses questions (Ctrl+Maj+G)" };
+        Button terminal = new() { Content = "Terminal", Margin = new Thickness(0, 0, 6, 0), ToolTip = "L'écran du terminal de l'onglet, pour répondre à ses menus (Ctrl+Maj+G)" };
         terminal.Click += async (_, _) => await ShowTerminalAsync().ConfigureAwait(true);
         Button folder = new() { Content = "Ouvrir le dossier" };
         folder.Click += (_, _) => OpenSelectedFolder();
@@ -544,8 +550,14 @@ internal sealed class MainWindow : Window
         composer.Children.Add(_statusLine);
         DockPanel.SetDock(_status, Dock.Bottom);
         composer.Children.Add(_status);
+        DockPanel.SetDock(_clearField, Dock.Bottom);
+        _clearField.Click += async (_, _) => await ClearFieldAsync().ConfigureAwait(true);
+        composer.Children.Add(_clearField);
         DockPanel.SetDock(_send, Dock.Right);
         composer.Children.Add(_send);
+        DockPanel.SetDock(_stop, Dock.Right);
+        _stop.Click += async (_, _) => await SendEscapeAsync().ConfigureAwait(true);
+        composer.Children.Add(_stop);
         DockPanel.SetDock(_images.Strip, Dock.Top);
         composer.Children.Add(_images.Strip);
         composer.Children.Add(_prompt);
@@ -631,7 +643,8 @@ internal sealed class MainWindow : Window
     private void ShowActivity(Conversation? conversation)
     {
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        if (TurnActivity.Of(conversation, now) is TurnProgress progress)
+        TurnProgress? progress = TurnActivity.Of(conversation, now);
+        if (progress is not null)
         {
             _activityText.Text = ActivityText.Of(progress, now);
             _activityLine.Visibility = Visibility.Visible;
@@ -640,6 +653,8 @@ internal sealed class MainWindow : Window
         {
             _activityLine.Visibility = Visibility.Collapsed;
         }
+        // A dialog has its own buttons in the card: Stop is for a turn under way.
+        _stop.Visibility = progress is { AwaitsAnswer: false } ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // Every tab's state. The spinner and the colors are ClaudeSessions' own, read from what it publishes, so that
@@ -926,6 +941,8 @@ internal sealed class MainWindow : Window
         _status.Text = "";
         _shownSession = null;
         _activityLine.Visibility = Visibility.Collapsed;
+        _stop.Visibility = Visibility.Collapsed;
+        _clearField.Visibility = Visibility.Collapsed;
         MarkSeen();
         ShowPromptCard(null);
         await RefreshConversationAsync().ConfigureAwait(true);
@@ -989,7 +1006,7 @@ internal sealed class MainWindow : Window
             Dispatcher.BeginInvoke(FocusPendingPrompt, DispatcherPriority.Input);
         }
         _readEntries = conversation?.Entries ?? [];
-        IReadOnlyList<ConversationEntry> entries = Rewound(tab, _readEntries);
+        IReadOnlyList<ConversationEntry> entries = _rewinds.Apply(tab.Id, tab.Session, _readEntries);
         _shownList = entries;
         bool otherSession = tab.Session != _shownSession;
         // A branch that went back before the first drawn entry, after /rewind, starts over.
@@ -1265,10 +1282,12 @@ internal sealed class MainWindow : Window
         _sending = true;
         _send.IsEnabled = false;
         _status.Text = "Envoi…";
+        bool follow = false;
         try
         {
             PromptOutcome outcome = await _commands.SendPromptAsync(tabId, text).ConfigureAwait(true);
             _status.Text = Describe(outcome);
+            _clearField.Visibility = outcome is PromptOutcome.FieldNotEmpty or PromptOutcome.NotSubmitted ? Visibility.Visible : Visibility.Collapsed;
             if (outcome is PromptOutcome.Sent or PromptOutcome.SentToMenu)
             {
                 _prompt.Clear();
@@ -1279,7 +1298,11 @@ internal sealed class MainWindow : Window
                 {
                     ShowPending(tabId, text);
                 }
-                await FollowSentAsync(tabId).ConfigureAwait(true);
+                if (outcome == PromptOutcome.SentToMenu)
+                {
+                    await ShowTerminalAsync().ConfigureAwait(true);
+                }
+                follow = true;
             }
         }
         finally
@@ -1287,6 +1310,23 @@ internal sealed class MainWindow : Window
             _sending = false;
             OnPromptChanged();
         }
+        // Once ClaudeSessions took the message, the next one can be written and sent while this one is followed.
+        if (follow)
+        {
+            await FollowSentAsync(tabId).ConfigureAwait(true);
+        }
+    }
+
+    // Empties the field of the selected tab's terminal, which kept a message from going; the draft stays here.
+    private async Task ClearFieldAsync()
+    {
+        if (_selected is not TabId tabId)
+        {
+            return;
+        }
+        PromptOutcome outcome = await _commands.SendKeyAsync(tabId, SessionKey.ClearField).ConfigureAwait(true);
+        _clearField.Visibility = outcome == PromptOutcome.Sent ? Visibility.Collapsed : Visibility.Visible;
+        _status.Text = outcome == PromptOutcome.Sent ? "Le champ du terminal est vidé : renvoie ton message." : Describe(outcome);
     }
 
     // The message just sent, shown at once in grey until Claude Code writes it to the transcript: at the
@@ -1380,12 +1420,15 @@ internal sealed class MainWindow : Window
         }
     }
 
-    private async Task ShowTerminalAsync()
+    // Opens the window of the selected tab's terminal, where its menus are answered.
+    private Task ShowTerminalAsync()
     {
         if (_selected is TabId tabId)
         {
-            Report(await _commands.ShowTabAsync(tabId).ConfigureAwait(true));
+            string title = _current.TryGetValue(tabId, out ConversationTab? tab) ? tab.Title : "";
+            _terminalWindow = TerminalWindow.Show(this, _commands, tabId, title, _terminalWindow);
         }
+        return Task.CompletedTask;
     }
 
     // Updates the apps, through ClaudeSessions when it runs; one update at a time.
@@ -1549,6 +1592,16 @@ internal sealed class MainWindow : Window
             await RewindAsync(null).ConfigureAwait(true);
             return;
         }
+        await SendEscapeAsync().ConfigureAwait(true);
+    }
+
+    // Sends Escape to the selected tab's session, through ClaudeSessions, and says what became of it.
+    private async Task SendEscapeAsync()
+    {
+        if (_selected is not TabId tabId)
+        {
+            return;
+        }
         PromptOutcome outcome = await _commands.SendKeyAsync(tabId, SessionKey.Escape).ConfigureAwait(true);
         _status.Text = outcome switch
         {
@@ -1581,14 +1634,7 @@ internal sealed class MainWindow : Window
         {
             return;
         }
-        List<(int Entry, UserPrompt Prompt)> prompts = [];
-        for (int index = 0; index < _shownList.Count; index++)
-        {
-            if (_shownList[index] is UserPrompt prompt)
-            {
-                prompts.Add((index, prompt));
-            }
-        }
+        List<(int Entry, UserPrompt Prompt)> prompts = [.. RewindCuts.PromptsOf(_shownList)];
         if (prompts.Count == 0)
         {
             _status.Text = "Cette conversation n'a aucun message où revenir.";
@@ -1613,10 +1659,7 @@ internal sealed class MainWindow : Window
         {
             return;
         }
-        if (_readEntries.Count > 0)
-        {
-            _rewinds[tabId] = new RewindPoint(tab.Session, prompts[chosen].Entry, _readEntries.Count, _readEntries[^1].Timestamp);
-        }
+        _rewinds.Record(tabId, tab.Session, prompts[chosen].Entry, _readEntries);
         if (_selected == tabId && _prompt.Text.Trim().Length == 0)
         {
             _prompt.Text = target.Text;
@@ -1624,22 +1667,6 @@ internal sealed class MainWindow : Window
         }
         await RefreshConversationAsync().ConfigureAwait(true);
         FocusPrompt();
-    }
-
-    // The entries to show: all of them, or those before the message a rewind went back to, as long as the
-    // transcript has not moved on since.
-    private IReadOnlyList<ConversationEntry> Rewound(ConversationTab tab, IReadOnlyList<ConversationEntry> entries)
-    {
-        if (!_rewinds.TryGetValue(tab.Id, out RewindPoint? point))
-        {
-            return entries;
-        }
-        if (point.Session == tab.Session && entries.Count == point.Count && entries[^1].Timestamp == point.LastTimestamp)
-        {
-            return [.. entries.Take(point.Keep)];
-        }
-        _rewinds.Remove(tab.Id);
-        return entries;
     }
 
     private static string Describe(RewindOutcome outcome, RewindMode mode)
@@ -1664,9 +1691,12 @@ internal sealed class MainWindow : Window
         return outcome switch
         {
             PromptOutcome.Sent => $"Envoyé à {DateTime.Now.ToString("HH:mm", CultureInfo.CurrentCulture)}.",
-            PromptOutcome.SentToMenu => "Cette commande ouvre un menu : il s'affiche dans ClaudeSessions, au premier plan, où tu fais ton choix.",
+            PromptOutcome.SentToMenu => "Cette commande ouvre un menu de Claude Code : il s'affiche dans la fenêtre Terminal, où tu y réponds.",
             PromptOutcome.AwaitingApproval => "Claude attend ta réponse au dialogue ci-dessus : réponds-y, puis renvoie le message.",
             PromptOutcome.NotRunning => "La session de cet onglet ne tourne pas (onglet en veille, ou pas encore affiché depuis le démarrage) : ouvre-le dans ClaudeSessions, puis renvoie le message.",
+            PromptOutcome.Busy => "Claude travaille : attends la fin du tour.",
+            PromptOutcome.FieldNotEmpty => "Le champ de saisie du terminal contient déjà du texte, que ton message aurait rejoint : rien n'a été envoyé. Vide-le (bouton Terminal), puis renvoie le message.",
+            PromptOutcome.NotSubmitted => "Ton message a été tapé dans le terminal, mais il n'est pas parti : il est resté dans le champ de saisie. Regarde le bouton Terminal.",
             PromptOutcome.NoSuchTab => "Cet onglet n'est plus ouvert dans ClaudeSessions.",
             _ => "ClaudeSessions ne répond pas : vérifie qu'il est ouvert et à jour.",
         };
@@ -1711,7 +1741,6 @@ internal sealed class MainWindow : Window
     }
 
     // A message sent but not yet in the transcript, with the number of entries there were when it was sent.
-    private sealed record RewindPoint(SessionId Session, int Keep, int Count, DateTimeOffset? LastTimestamp);
 
     private sealed record PendingPrompt(TabId TabId, string Text, int EntriesAtSend, IReadOnlyList<Block> Blocks, Run Note);
 }

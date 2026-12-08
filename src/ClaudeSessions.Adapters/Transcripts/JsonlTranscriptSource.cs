@@ -69,7 +69,7 @@ public sealed class JsonlTranscriptSource : ITranscriptSource
     /// <param name="snapshots">
     /// Where what was read is kept between starts, for a device reading through the bridge; none by default. With
     /// it, only the session last read stays in memory, the others being kept in their snapshot, and the end of a
-    /// transcript is not read when its snapshot will give the whole at once.
+    /// transcript is not fetched when its snapshot will give the whole at once: the snapshot's tail shows it first.
     /// </param>
     public JsonlTranscriptSource(string projectsDirectory, IFileAccess? files = null, TranscriptSnapshots? snapshots = null)
     {
@@ -100,8 +100,13 @@ public sealed class JsonlTranscriptSource : ITranscriptSource
     // The end of a file holds no whole chain: its lines are taken in file order, without the subagents'.
     private static Conversation RecentConversation(SessionId session, TranscriptLog log)
     {
-        List<Dto.TranscriptRecord> main = [.. log.Records.Where(record => !record.IsSidechain)];
-        return new Conversation(session, ConversationMapper.Map(main, log.Records), [], log.LastWrite);
+        return RecentConversation(session, log.Records, log.LastWrite);
+    }
+
+    private static Conversation RecentConversation(SessionId session, IReadOnlyList<Dto.TranscriptRecord> records, DateTimeOffset? lastWrite)
+    {
+        List<Dto.TranscriptRecord> main = [.. records.Where(record => !record.IsSidechain)];
+        return new Conversation(session, ConversationMapper.Map(main, records), [], lastWrite);
     }
 
     private Conversation? Read(SessionId session, Dictionary<SessionId, Cached> cache, Func<string, TranscriptLog> open, Func<SessionId, TranscriptLog, Conversation> map, bool skipWhenSnapshot)
@@ -120,9 +125,11 @@ public sealed class JsonlTranscriptSource : ITranscriptSource
                 }
                 if (_snapshots is not null)
                 {
+                    // The whole read restores the snapshot: the end comes from its tail, read at once without
+                    // fetching anything, or not at all when there is none.
                     if (skipWhenSnapshot && !cache.ContainsKey(session) && Find(session) is string path && _snapshots.Has(path))
                     {
-                        return null;
+                        return _snapshots.LoadTail(path) is TranscriptTail tail ? RecentConversation(session, tail.Records, tail.LastWrite) : null;
                     }
                     Release(cache, session);
                 }

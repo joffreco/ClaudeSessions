@@ -33,7 +33,8 @@ public static class TurnActivity
             {
                 return null;
             }
-            if (entry is UserPrompt)
+            // Another agent's message starts a turn as the user's does.
+            if (entry is UserPrompt or AgentMessage)
             {
                 start = index;
                 break;

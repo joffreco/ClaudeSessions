@@ -42,6 +42,8 @@ internal sealed class WindowCoordinator
     private readonly DispatcherTimer _timer;
     private bool _synchronizing;
     private bool _updating;
+    // Where the update asked from a Conversations stands, the yes being asked there rather than here.
+    private UpdateStatus _remoteUpdate = UpdateStatus.Of(UpdateState.Idle);
     private bool _waking;
 
     /// <summary>Creates the coordinator.</summary>
@@ -137,6 +139,102 @@ internal sealed class WindowCoordinator
         return WindowOutcome.Done;
     }
 
+    /// <summary>
+    /// Starts checking for an update asked from a Conversations, perhaps on another device: nothing is asked here,
+    /// the Conversations follows the check and asks the user, then calls <see cref="ApplyUpdateRemotely"/>.
+    /// </summary>
+    /// <returns>Where the update stands.</returns>
+    public UpdateStatus CheckUpdateRemotely()
+    {
+        if (_updating)
+        {
+            return _remoteUpdate.State is UpdateState.Checking or UpdateState.Building or UpdateState.Installing
+                ? _remoteUpdate
+                : UpdateStatus.Of(UpdateState.Failed, "Une mise à jour est déjà en cours dans ClaudeSessions, sur le PC.");
+        }
+        _remoteUpdate = UpdateStatus.Of(UpdateState.Checking);
+        _ = CheckRemotelyAsync();
+        return _remoteUpdate;
+    }
+
+    /// <summary>Tells where the update asked from a Conversations stands.</summary>
+    /// <returns>Where it stands.</returns>
+    public UpdateStatus RemoteUpdateStatus() => _remoteUpdate;
+
+    /// <summary>Installs the version a remote check found, once the user said yes in Conversations.</summary>
+    /// <param name="head">The commit the user agreed to.</param>
+    /// <param name="target">Every app, or Conversations alone, which ClaudeSessions outlives.</param>
+    /// <returns>Where the update stands; unchanged when no check found that commit.</returns>
+    public UpdateStatus ApplyUpdateRemotely(string head, UpdateTarget target)
+    {
+        if (_updating || _remoteUpdate.State != UpdateState.Available || !string.Equals(_remoteUpdate.Head, head, StringComparison.OrdinalIgnoreCase))
+        {
+            return _remoteUpdate;
+        }
+        _remoteUpdate = _remoteUpdate with { State = UpdateState.Building };
+        _ = ApplyRemotelyAsync(target);
+        return _remoteUpdate;
+    }
+
+    private async Task CheckRemotelyAsync()
+    {
+        if (SelfUpdater.Source is not InstallSource source)
+        {
+            _remoteUpdate = UpdateStatus.Of(UpdateState.NotFromRepo, "Cette installation ne vient pas d'un dépôt WSL : relancez install.ps1 depuis le dépôt, sur le PC.");
+            return;
+        }
+        _updating = true;
+        try
+        {
+            (UpdateCheck? check, string failure) = await SelfUpdater.CheckAsync(_settings.WslExecutable, source).ConfigureAwait(true);
+            _remoteUpdate = check is null ? UpdateStatus.Of(UpdateState.Failed, failure)
+                : check.IsInstalled(SelfUpdater.InstalledRevision) ? UpdateStatus.Of(UpdateState.UpToDate) with { Head = check.Head }
+                : new UpdateStatus(UpdateState.Available, check.Head, check.Changes, check.UncommittedFiles, [.. _views.Values.SelectMany(window => window.BusyTabTitles)], "");
+        }
+        finally
+        {
+            _updating = false;
+        }
+    }
+
+    private async Task ApplyRemotelyAsync(UpdateTarget target)
+    {
+        if (SelfUpdater.Source is not InstallSource source)
+        {
+            _remoteUpdate = UpdateStatus.Of(UpdateState.NotFromRepo);
+            return;
+        }
+        _updating = true;
+        try
+        {
+            WslRun build = await SelfUpdater.PublishAsync(_settings.WslExecutable, source).ConfigureAwait(true);
+            if (!build.Succeeded)
+            {
+                _remoteUpdate = UpdateStatus.Of(UpdateState.Failed, "La compilation a échoué ; les apps gardent leur version.\n\n" + build.Tail);
+                return;
+            }
+            // Conversations alone: the installer stops it and starts it again, without waiting for this app to quit.
+            bool alone = target == UpdateTarget.Conversations;
+            if (SelfUpdater.StartInstaller(source, alone ? "Conversations" : "ClaudeSessions", waitForExit: !alone) is string error)
+            {
+                _remoteUpdate = UpdateStatus.Of(UpdateState.Failed, "L'installeur n'a pas démarré ; les apps gardent leur version.\n\n" + error);
+                return;
+            }
+            _remoteUpdate = _remoteUpdate with { State = UpdateState.Installing };
+            if (alone)
+            {
+                return;
+            }
+            // A moment for the Conversations to read that the installer started, before the app goes.
+            await Task.Delay(TimeSpan.FromSeconds(3)).ConfigureAwait(true);
+            Quit();
+        }
+        finally
+        {
+            _updating = false;
+        }
+    }
+
     private async Task UpdateAsync(SessionWindowView view)
     {
         if (_updating || _service.IsShuttingDown)
@@ -191,7 +289,7 @@ internal sealed class WindowCoordinator
                 Inform(view, "La compilation a échoué ; l'app continue avec la version actuelle.\n\n" + build.Tail, MessageBoxImage.Error);
                 return;
             }
-            if (SelfUpdater.StartInstaller(source, "ClaudeSessions") is string error)
+            if (SelfUpdater.StartInstaller(source, "ClaudeSessions", waitForExit: true) is string error)
             {
                 Inform(view, "L'installeur n'a pas démarré ; l'app continue avec la version actuelle.\n\n" + error, MessageBoxImage.Error);
                 return;
@@ -289,20 +387,19 @@ internal sealed class WindowCoordinator
     /// <param name="tabId">The tab.</param>
     /// <param name="text">The message.</param>
     /// <returns>What became of it.</returns>
-    public PromptOutcome SubmitPrompt(TabId tabId, string text)
+    public async Task<PromptOutcome> SubmitPromptAsync(TabId tabId, string text)
     {
         SessionWindowView? view = _views.Values.FirstOrDefault(candidate => candidate.Model.FindTab(tabId) is not null);
         if (view is null)
         {
             return PromptOutcome.NoSuchTab;
         }
-        PromptOutcome outcome = view.SubmitPrompt(tabId, text);
+        PromptOutcome outcome = await view.SubmitPromptAsync(tabId, text).ConfigureAwait(true);
         if (outcome != PromptOutcome.Sent || !SlashCommands.OpensMenu(text))
         {
             return outcome;
         }
-        // The menu of /rewind and the like exists only in the terminal: show the tab in front to answer it.
-        ShowTab(tabId);
+        // The menu of /usage and the like is drawn in the terminal: Conversations shows its screen, to answer it there.
         return PromptOutcome.SentToMenu;
     }
 
@@ -332,6 +429,24 @@ internal sealed class WindowCoordinator
     {
         SessionWindowView? view = _views.Values.FirstOrDefault(candidate => candidate.Model.FindTab(tabId) is not null);
         return view?.SendKey(tabId, key) ?? PromptOutcome.NoSuchTab;
+    }
+
+    /// <summary>Reads what a tab's terminal shows, asked by Conversations.</summary>
+    /// <param name="tabId">The tab.</param>
+    /// <returns>The screen, or null when no window holds the tab or its session does not run.</returns>
+    public TerminalView? ReadScreen(TabId tabId)
+    {
+        return _views.Values.FirstOrDefault(candidate => candidate.Model.FindTab(tabId) is not null)?.ReadScreen(tabId);
+    }
+
+    /// <summary>Types characters in a tab's terminal, without Enter, asked by Conversations, without showing it.</summary>
+    /// <param name="tabId">The tab.</param>
+    /// <param name="text">The characters.</param>
+    /// <returns>What became of them.</returns>
+    public PromptOutcome Type(TabId tabId, string text)
+    {
+        SessionWindowView? view = _views.Values.FirstOrDefault(candidate => candidate.Model.FindTab(tabId) is not null);
+        return view?.Type(tabId, text) ?? PromptOutcome.NoSuchTab;
     }
 
     /// <summary>Takes a tab's session back to before one of the user's messages, asked by Conversations, without showing it.</summary>

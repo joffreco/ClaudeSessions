@@ -22,6 +22,7 @@ public sealed class ConversationsApplication : Application
     public override void Initialize()
     {
         Styles.Add(new FluentTheme());
+        Styles.Add(Look.Styles());
         // A phone's OLED screen stays dark: black background, whatever the system's mode.
         RequestedThemeVariant = OperatingSystem.IsAndroid() ? ThemeVariant.Dark : ThemeVariant.Default;
         Palette.AddTo(Resources);

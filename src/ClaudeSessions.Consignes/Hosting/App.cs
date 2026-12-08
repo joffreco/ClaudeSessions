@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Windows;
 using ClaudeSessions.Adapters;
 using ClaudeSessions.Adapters.Consignes;
@@ -26,9 +25,10 @@ internal sealed class App : Application
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args.Contains(InstallCheck.Argument))
+        int check = Array.IndexOf(args, InstallCheck.Argument);
+        if (check >= 0)
         {
-            return InstallCheck.Run();
+            return InstallCheck.Run(args.Length > check + 1 ? args[check + 1] : AppContext.BaseDirectory);
         }
         SingleInstanceGate? gate = SingleInstanceGate.TryAcquire(SingleInstanceGate.Consignes);
         if (gate is null)

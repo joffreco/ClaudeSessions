@@ -20,4 +20,13 @@ public enum PromptOutcome
 
     /// <summary>Claude Code shows a dialog whose answer the hook waits for; Enter would answer it, so nothing was sent.</summary>
     AwaitingApproval,
+
+    /// <summary>The field of Claude Code already holds text, which the message would have joined; nothing was typed.</summary>
+    FieldNotEmpty,
+
+    /// <summary>The message was typed, but the field still held it after Enter was pressed twice: it was not submitted.</summary>
+    NotSubmitted,
+
+    /// <summary>Claude works, and what was asked would have interrupted it; nothing was done.</summary>
+    Busy,
 }

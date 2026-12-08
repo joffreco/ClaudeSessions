@@ -17,6 +17,7 @@ namespace ClaudeSessions.Adapters.Transcripts;
 internal static partial class ConversationMapper
 {
     private const string InterruptionMark = "[Request interrupted by user";
+    private const string ReportFollows = "The report follows:";
 
     /// <summary>Turns the active branch into conversation entries.</summary>
     /// <param name="branch">The active branch, oldest first.</param>
@@ -205,6 +206,10 @@ internal static partial class ConversationMapper
         {
             return new TurnEnd(timestamp, null, true);
         }
+        if (AgentFrame().Match(text) is { Success: true } frame)
+        {
+            return AgentMessageOf(timestamp, frame);
+        }
         Match leading = LeadingTag().Match(text);
         if (!leading.Success)
         {
@@ -225,6 +230,25 @@ internal static partial class ConversationMapper
             "local-command-caveat" or "system-reminder" => null,
             _ => new Notice(timestamp, StripTags(text)),
         };
+    }
+
+    // A subagent's report starts with a frame warning that it is model output, up to "The report follows:", then
+    // the report with each line indented by the harness. A message of another session names it in from-name.
+    private static AgentMessage AgentMessageOf(DateTimeOffset? timestamp, Match frame)
+    {
+        string body = frame.Groups["body"].Value;
+        if (frame.Groups["tag"].Value == "agent-message")
+        {
+            int follows = body.IndexOf(ReportFollows, StringComparison.Ordinal);
+            if (follows >= 0)
+            {
+                body = body[(follows + ReportFollows.Length)..];
+            }
+            body = ReportIndent().Replace(body, "");
+            return new AgentMessage(timestamp, "", body.Trim());
+        }
+        Match name = SenderName().Match(frame.Groups["attributes"].Value);
+        return new AgentMessage(timestamp, name.Success ? name.Groups["name"].Value : "", body.Trim());
     }
 
     private static Dictionary<string, string> Tags(string text)
@@ -250,6 +274,15 @@ internal static partial class ConversationMapper
 
     [GeneratedRegex(@"^\s*<(?<tag>[a-z][a-z-]*)>")]
     private static partial Regex LeadingTag();
+
+    [GeneratedRegex(@"^\s*<(?<tag>agent-message|cross-session-message)(?<attributes>\s[^>]*)?>(?<body>.*?)(?:</\k<tag>>|\z)", RegexOptions.Singleline)]
+    private static partial Regex AgentFrame();
+
+    [GeneratedRegex(@"\bfrom-name=""(?<name>[^""]*)""")]
+    private static partial Regex SenderName();
+
+    [GeneratedRegex(@"(?m)^  ")]
+    private static partial Regex ReportIndent();
 
     [GeneratedRegex(@"<(?<tag>[a-z][a-z-]*)>(?<body>.*?)</\k<tag>>", RegexOptions.Singleline)]
     private static partial Regex TaggedSection();

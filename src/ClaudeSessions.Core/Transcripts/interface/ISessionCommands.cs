@@ -94,4 +94,35 @@ public interface ISessionCommands
     /// <param name="autoMode">True for « Yes, and use auto mode », false for « Yes, manually approve edits ».</param>
     /// <returns>Done, or Expired when no plan dialog shows.</returns>
     Task<AnswerOutcome> ApprovePlanAsync(TabId tabId, bool autoMode);
+
+    /// <summary>Reads what a tab's terminal shows, for Conversations to draw a menu of Claude Code.</summary>
+    /// <param name="tabId">The tab.</param>
+    /// <returns>The screen, or null when no running session has this tab or ClaudeSessions cannot be reached.</returns>
+    Task<TerminalView?> ReadScreenAsync(TabId tabId);
+
+    /// <summary>Types characters in a tab's terminal, without Enter, as in a menu's filter or to pick a numbered choice.</summary>
+    /// <param name="tabId">The tab.</param>
+    /// <param name="text">The characters, on one line.</param>
+    /// <returns>Sent, or why they were not.</returns>
+    Task<PromptOutcome> TypeAsync(TabId tabId, string text);
+
+    /// <summary>
+    /// Starts checking for an update of the apps, without asking anything on the computer: the yes is asked in
+    /// Conversations, which follows the check with <see cref="ReadUpdateStatusAsync"/>.
+    /// </summary>
+    /// <returns>Where the update stands, or null when ClaudeSessions cannot be reached or does not know this command.</returns>
+    Task<UpdateStatus?> CheckUpdateAsync();
+
+    /// <summary>Tells where the update asked from Conversations stands.</summary>
+    /// <returns>Where it stands, or null when ClaudeSessions cannot be reached.</returns>
+    Task<UpdateStatus?> ReadUpdateStatusAsync();
+
+    /// <summary>
+    /// Installs the version a check found, once the user said yes in Conversations: compiles it, then quits for the
+    /// installer, or, for Conversations alone, lets the installer replace it while ClaudeSessions keeps running.
+    /// </summary>
+    /// <param name="head">The commit the user agreed to, which must still be the one found.</param>
+    /// <param name="target">What the update replaces.</param>
+    /// <returns>Where the update stands, or null when ClaudeSessions cannot be reached or, for Conversations alone, is too old to do it.</returns>
+    Task<UpdateStatus?> ApplyUpdateAsync(string head, UpdateTarget target);
 }

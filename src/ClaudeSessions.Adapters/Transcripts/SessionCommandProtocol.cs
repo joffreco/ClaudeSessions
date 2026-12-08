@@ -10,7 +10,7 @@ namespace ClaudeSessions.Adapters.Transcripts;
 /// <summary>
 /// The commands of Conversations to ClaudeSessions, written the same way whatever carries them: a request is
 /// one JSON line <c>{"command":…,"tabId":…,"windowId":…,"text":…}</c>, with command <c>prompt</c>, <c>show</c>,
-/// <c>window</c>, <c>tab</c>, <c>update</c>, <c>wake</c>, <c>seen</c>, <c>key</c> (the key's name in <c>text</c>), <c>answer</c> (the answer as JSON in <c>text</c>), <c>approveplan</c> (<c>auto</c> or <c>manual</c> in <c>text</c>) or <c>rewind</c> (which adds <c>steps</c> and <c>mode</c>); the answer is one line holding the outcome's name.
+/// <c>window</c>, <c>tab</c>, <c>update</c>, <c>wake</c>, <c>seen</c>, <c>key</c> (the key's name in <c>text</c>), <c>answer</c> (the answer as JSON in <c>text</c>), <c>approveplan</c> (<c>auto</c> or <c>manual</c> in <c>text</c>), <c>type</c> (the characters in <c>text</c>), <c>screen</c> or <c>rewind</c> (which adds <c>steps</c> and <c>mode</c>); the answer is one line holding the outcome's name, or for <c>screen</c> the screen as JSON (<c>{"Lines":[…],"Columns":…}</c>), <c>none</c> when there is none.
 /// The named pipe carries them on this computer (<see cref="SessionCommandPipe"/>), the bridge from another
 /// device (<see cref="Bridge.RemoteSessionCommands"/>).
 /// </summary>
@@ -32,6 +32,15 @@ public static class SessionCommandProtocol
     private const string AutoMode = "auto";
     private const string ManualMode = "manual";
     private const string SeenCommand = "seen";
+    private const string ScreenCommand = "screen";
+    private const string TypeCommand = "type";
+    private const string NoScreen = "none";
+    private const string UpdateCheckCommand = "updatecheck";
+    private const string UpdateStatusCommand = "updatestatus";
+    private const string UpdateApplyCommand = "updateapply";
+
+    // Apart from "updateapply", which an older ClaudeSessions would take as an update of every app.
+    private const string UpdateConversationsCommand = "updateconversations";
 
     // Apart from "wake", which an older ClaudeSessions would take as waking every tab.
     private const string WakeTabCommand = "waketab";
@@ -78,6 +87,51 @@ public static class SessionCommandProtocol
 
     internal static string Seen(TabId tabId) => Line(SeenCommand, tabId.ToString(), null, null);
 
+    internal static string Screen(TabId tabId) => Line(ScreenCommand, tabId.ToString(), null, null);
+
+    internal static string Type(TabId tabId, string text) => Line(TypeCommand, tabId.ToString(), null, text);
+
+    internal static string CheckUpdateLine() => Line(UpdateCheckCommand, null, null, null);
+
+    internal static string UpdateStatusLine() => Line(UpdateStatusCommand, null, null, null);
+
+    internal static string ApplyUpdateLine(string head, UpdateTarget target) =>
+        Line(target == UpdateTarget.Conversations ? UpdateConversationsCommand : UpdateApplyCommand, null, null, head);
+
+    /// <summary>Reads the answer to an update command.</summary>
+    internal static UpdateStatus? UpdateOf(string? answer)
+    {
+        if (answer is null || !answer.StartsWith('{'))
+        {
+            return null;
+        }
+        try
+        {
+            return JsonSerializer.Deserialize<UpdateStatus>(answer) is { Changes: not null, BusySessions: not null } status ? status : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Reads the answer to <c>screen</c>.</summary>
+    internal static TerminalView? ScreenOf(string? answer)
+    {
+        if (answer is null || !answer.StartsWith('{'))
+        {
+            return null;
+        }
+        try
+        {
+            return JsonSerializer.Deserialize<TerminalView>(answer) is { Lines: not null } view ? view : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     internal static string WakeTab(TabId tabId) => Line(WakeTabCommand, tabId.ToString(), null, null);
 
     internal static string Rewind(TabId tabId, string prompt, int steps, RewindMode mode) =>
@@ -122,6 +176,18 @@ public static class SessionCommandProtocol
                 return (await commands.ApprovePlanAsync(planned, request.Text == AutoMode).ConfigureAwait(false)).ToString();
             case KeyCommand when TabId.TryParse(request.TabId, out TabId pressed) && Enum.TryParse(request.Text, out SessionKey key) && Enum.IsDefined(key):
                 return (await commands.SendKeyAsync(pressed, key).ConfigureAwait(false)).ToString();
+            case UpdateCheckCommand:
+                return Json(await commands.CheckUpdateAsync().ConfigureAwait(false));
+            case UpdateStatusCommand:
+                return Json(await commands.ReadUpdateStatusAsync().ConfigureAwait(false));
+            case UpdateApplyCommand when !string.IsNullOrEmpty(request.Text):
+                return Json(await commands.ApplyUpdateAsync(request.Text, UpdateTarget.ClaudeSessions).ConfigureAwait(false));
+            case UpdateConversationsCommand when !string.IsNullOrEmpty(request.Text):
+                return Json(await commands.ApplyUpdateAsync(request.Text, UpdateTarget.Conversations).ConfigureAwait(false));
+            case ScreenCommand when TabId.TryParse(request.TabId, out TabId watched):
+                return await commands.ReadScreenAsync(watched).ConfigureAwait(false) is TerminalView view ? JsonSerializer.Serialize(view) : NoScreen;
+            case TypeCommand when TabId.TryParse(request.TabId, out TabId typed) && !string.IsNullOrEmpty(request.Text):
+                return (await commands.TypeAsync(typed, request.Text).ConfigureAwait(false)).ToString();
             case RewindCommand when TabId.TryParse(request.TabId, out TabId rewound) && !string.IsNullOrEmpty(request.Text)
                 && request.Steps is > 0 and int steps && Enum.TryParse(request.Mode, out RewindMode mode) && Enum.IsDefined(mode):
                 return (await commands.RewindAsync(rewound, request.Text, steps, mode).ConfigureAwait(false)).ToString();
@@ -129,6 +195,8 @@ public static class SessionCommandProtocol
                 return null;
         }
     }
+
+    private static string Json(UpdateStatus? status) => status is null ? NoScreen : JsonSerializer.Serialize(status);
 
     private static PermissionAnswer? AnswerOf(string? text)
     {

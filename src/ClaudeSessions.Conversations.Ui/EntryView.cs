@@ -5,6 +5,7 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using ClaudeSessions.Core.Transcripts.Domain;
@@ -38,6 +39,7 @@ internal static class EntryView
             CommandOutput output => MarkdownView.CodeOf(output.Text),
             CompactionMarker => Secondary("— Conversation compactée —", centered: true),
             Notice notice => Secondary(notice.Text),
+            AgentMessage message => Agent(message),
             TurnEnd { Interrupted: true } => Small("Interrompu"),
             TurnEnd { Duration: TimeSpan duration } => Small("Terminé en " + Wording.Duration(duration)),
             _ => new Panel(),
@@ -83,6 +85,36 @@ internal static class EntryView
             line.FontSize = Palette.CodeSize;
         }
         return line.Paint(TextBlock.ForegroundProperty, Palette.Secondary);
+    }
+
+    /// <summary>
+    /// Shapes standing for a conversation being read, in place of a word: a question on the right, then a reply in
+    /// lines of several lengths, twice.
+    /// </summary>
+    /// <returns>The shapes.</returns>
+    public static Control Skeleton()
+    {
+        StackPanel shapes = new() { Margin = new Thickness(0, Look.Space2, 0, 0) };
+        foreach (double[] reply in new[] { new[] { 1, 0.92, 0.97, 0.6 }, new[] { 0.95, 0.8, 0.4 } })
+        {
+            shapes.Children.Add(Shape(new Border { Width = 180, Height = 36, CornerRadius = new CornerRadius(Look.RadiusLarge / 2), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 0, Look.Space4) }));
+            StackPanel rows = new() { Margin = new Thickness(0, 0, 0, Look.Space4 * 2) };
+            foreach (double share in reply)
+            {
+                // A share of the column's width: the shape in the first of two proportional columns.
+                Grid row = new() { ColumnDefinitions = [new ColumnDefinition(share, GridUnitType.Star), new ColumnDefinition(1 - share + 0.001, GridUnitType.Star)], Margin = new Thickness(0, 0, 0, 10) };
+                row.Children.Add(Shape(new Border { Height = 12, CornerRadius = new CornerRadius(Look.RadiusSmall) }));
+                rows.Children.Add(row);
+            }
+            shapes.Children.Add(rows);
+        }
+        return shapes;
+    }
+
+    private static Border Shape(Border shape)
+    {
+        shape.Classes.Add(Look.Skeleton);
+        return shape.Paint(Border.BackgroundProperty, Palette.Subtle);
     }
 
     private static TextBlock Small(string text)
@@ -172,57 +204,177 @@ internal static class EntryView
         }.Paint(Border.BorderBrushProperty, Palette.Tertiary);
     }
 
-    // Consecutive tool calls fold into one line, as in the Claude app.
+    // Consecutive tool calls fold into one discreet line, as in the Claude app: a wrench, what was called, its
+    // state, and a chevron that unfolds the calls, each on its own line that unfolds its argument and result.
     private static void FlushCalls(StackPanel panel, List<ToolCall> calls)
     {
         if (calls.Count == 0)
         {
             return;
         }
-        StackPanel details = new();
-        foreach (ToolCall call in calls)
+        Control body;
+        if (calls.Count == 1)
         {
-            details.Children.Add(Call(call));
+            body = Call(calls[0]);
         }
-        TextBlock header = new TextBlock { Text = Wording.CallsHeader(calls), TextWrapping = TextWrapping.Wrap }.Paint(TextBlock.ForegroundProperty, Palette.Secondary);
-        panel.Children.Add(new Expander
+        else
         {
-            Header = header,
-            Content = details,
-            IsExpanded = false,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Margin = new Thickness(0, 4, 0, 8),
-        });
+            StackPanel list = new();
+            foreach (ToolCall call in calls)
+            {
+                StackPanel details = Call(call);
+                list.Children.Add(Fold(Icons.Tool, Wording.CallLine(call), StateOf([call]), details, code: true));
+                list.Children.Add(details);
+            }
+            body = list;
+        }
+        StackPanel group = new() { Margin = new Thickness(0, 2, 0, 6) };
+        group.Children.Add(Fold(Icons.Tool, Wording.CallsHeader(calls), StateOf(calls), body, code: calls.Count == 1));
+        group.Children.Add(body);
+        panel.Children.Add(group);
         calls.Clear();
+    }
+
+    // A line that shows or hides what follows it on a press: an icon, a text on one line, a state, a chevron.
+    // Another agent's message: one line as a tool call's, set apart by a chip in the accent that names who sent it,
+    // and, unfolded, the message in Markdown behind a rule in the accent.
+    private static StackPanel Agent(AgentMessage message)
+    {
+        Border details = new Border
+        {
+            Child = MarkdownView.Of(message.Text),
+            BorderThickness = new Thickness(2, 0, 0, 0),
+            Padding = new Thickness(Look.Space3, 0, 0, 0),
+        }.Paint(Border.BorderBrushProperty, Palette.Accent);
+        Border chip = new Border
+        {
+            Child = new TextBlock { Text = Wording.AgentSender(message), FontSize = Look.CaptionSize, FontWeight = FontWeight.SemiBold }.Paint(TextBlock.ForegroundProperty, Palette.Accent),
+            Padding = new Thickness(Look.Space2, 1, Look.Space2, 2),
+            CornerRadius = new CornerRadius(Look.RadiusMedium),
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, Look.Space2, 0),
+        }.Paint(Border.BorderBrushProperty, Palette.Accent);
+        Button line = Fold(Icons.Message, Wording.AgentLine(message), null, details, tag: chip);
+        StackPanel block = new() { Margin = new Thickness(0, Look.Space2, 0, 0) };
+        block.Children.Add(line);
+        block.Children.Add(details);
+        return block;
+    }
+
+    private static Button Fold(string icon, string text, Control? state, Control details, bool code = false, Control? tag = null)
+    {
+        details.IsVisible = false;
+        details.Margin = new Thickness(Look.Space4 + Look.Space2, 0, 0, Look.Space2);
+        Grid line = new() { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto,Auto") };
+        PathIcon glyph = Icons.Of(icon, 14);
+        glyph.Margin = new Thickness(0, 0, Look.Space2 + 2, 0);
+        line.Children.Add(glyph);
+        if (tag is not null)
+        {
+            glyph.Paint(TemplatedControl.ForegroundProperty, Palette.Accent);
+            Grid.SetColumn(tag, 1);
+            line.Children.Add(tag);
+        }
+        TextBlock label = new() { Text = text, FontSize = Look.SmallSize, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        if (code)
+        {
+            label.FontFamily = Palette.CodeFont;
+            label.FontSize = Look.CaptionSize;
+        }
+        Grid.SetColumn(label, 2);
+        line.Children.Add(label);
+        if (state is not null)
+        {
+            state.Margin = new Thickness(Look.Space2, 0, 0, 0);
+            state.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(state, 3);
+            line.Children.Add(state);
+        }
+        PathIcon chevron = Icons.Of(Icons.ChevronRight, 12);
+        chevron.Margin = new Thickness(Look.Space2, 0, 0, 0);
+        Grid.SetColumn(chevron, 4);
+        line.Children.Add(chevron);
+        Button button = new()
+        {
+            Content = line,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(Look.Space2, 6, Look.Space2, 6),
+            Margin = new Thickness(-Look.Space2, 0, -Look.Space2, 0),
+        };
+        button.Classes.Add(Look.TextButton);
+        button.Paint(TemplatedControl.ForegroundProperty, Palette.Secondary);
+        button.Click += (_, _) =>
+        {
+            details.IsVisible = !details.IsVisible;
+            chevron.Data = Geometry.Parse(details.IsVisible ? Icons.ChevronDown : Icons.ChevronRight);
+        };
+        return button;
+    }
+
+    // The state of calls beside their line: « en cours » in the accent, a failure in red, a green check otherwise.
+    private static Control StateOf(IReadOnlyList<ToolCall> calls)
+    {
+        string state = Wording.CallsState(calls);
+        if (state.Length == 0)
+        {
+            return Icons.Of(Icons.Check, 12).Paint(TemplatedControl.ForegroundProperty, Palette.Success);
+        }
+        bool running = calls.Any(call => call.Result is null);
+        return new TextBlock { Text = state, FontSize = Look.CaptionSize }.Paint(TextBlock.ForegroundProperty, running ? Palette.Accent : Palette.Critical);
     }
 
     private static StackPanel Call(ToolCall call)
     {
-        StackPanel panel = new() { Margin = new Thickness(0, 4, 0, 10) };
-        panel.Children.Add(new SelectableTextBlock { Text = call.Name + "  " + Wording.Summary(call.Input), FontFamily = Palette.CodeFont, FontSize = Palette.CodeSize, TextWrapping = TextWrapping.Wrap });
+        StackPanel panel = new() { Margin = new Thickness(0, 2, 0, 6) };
+        panel.Children.Add(Expandable(call.Name + "  ", Wording.Argument(call.Input), null));
         if (call.Result is { IsError: false, Patch: { Count: > 0 } patch })
         {
             panel.Children.Add(Diff(patch));
         }
         else if (call.Result is ToolResult result)
         {
-            SelectableTextBlock output = new()
-            {
-                Text = Wording.Cut(result.Text, MaxOutputLength),
-                FontFamily = Palette.CodeFont,
-                FontSize = Palette.CodeSize,
-                TextWrapping = TextWrapping.Wrap,
-            };
-            if (result.IsError)
-            {
-                output.Paint(TextBlock.ForegroundProperty, Palette.Critical);
-            }
+            Control output = Expandable("", result.Text, result.IsError ? Palette.Critical : null);
             panel.Children.Add(new Border { Child = output, Margin = new Thickness(0, 4, 0, 0), Padding = new Thickness(10, 6, 10, 6) }.Paint(Border.BackgroundProperty, Palette.Card));
         }
         else
         {
             panel.Children.Add(new TextBlock { Text = "en cours…", Margin = new Thickness(0, 4, 0, 0) }.Paint(TextBlock.ForegroundProperty, Palette.Secondary));
         }
+        return panel;
+    }
+
+    // A text in the code font, cut past the cap so that a huge input or output does not weigh on the scrolling;
+    // « Afficher tout » under a cut text puts the whole text in its place.
+    private static Control Expandable(string prefix, string text, string? color)
+    {
+        SelectableTextBlock block = new()
+        {
+            Text = prefix + Wording.Cut(text, MaxOutputLength),
+            FontFamily = Palette.CodeFont,
+            FontSize = Palette.CodeSize,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        if (color is not null)
+        {
+            block.Paint(TextBlock.ForegroundProperty, color);
+        }
+        if (text.Length <= MaxOutputLength)
+        {
+            return block;
+        }
+        StackPanel panel = new();
+        panel.Children.Add(block);
+        Button all = new() { Content = "Afficher tout", FontSize = Look.CaptionSize, Margin = new Thickness(-Look.Space2, Look.Space1, 0, 0) };
+        all.Classes.Add(Look.TextButton);
+        all.Paint(TemplatedControl.ForegroundProperty, Palette.Accent);
+        all.Click += (_, _) =>
+        {
+            block.Text = prefix + text;
+            panel.Children.Remove(all);
+        };
+        panel.Children.Add(all);
         return panel;
     }
 

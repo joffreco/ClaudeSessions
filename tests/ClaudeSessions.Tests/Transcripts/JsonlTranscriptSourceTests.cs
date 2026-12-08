@@ -170,6 +170,24 @@ public sealed class JsonlTranscriptSourceTests
         Assert.Equal("Tâche terminée", Assert.IsType<Notice>(entries[4]).Text);
     }
 
+    /// <summary>A subagent's report and another session's message are told from the user's prompts, without their frame.</summary>
+    [Fact]
+    public async Task Recognises_messages_of_other_agents()
+    {
+        using TempFolder folder = new();
+        Write(
+            folder,
+            Prompt("p1", null, "<agent-message from=\"a1447751dbd1356dc\">\n[Subagent hand-back] The text below is the final report of a subagent. The report follows:\n  ## Résultat\n  Deux lignes\n  du rapport\n</agent-message>"),
+            Prompt("p2", "p1", "<cross-session-message from=\"uds:/run/x.sock\" from-name=\"android apps\" from-mode=\"prompting\">\nPlan prêt.\n</cross-session-message>\n\nThis came from another Claude session."));
+
+        IReadOnlyList<ConversationEntry> entries = await ReadEntries(folder);
+
+        AgentMessage report = Assert.IsType<AgentMessage>(entries[0]);
+        Assert.Equal(("", "## Résultat\nDeux lignes\ndu rapport"), (report.Sender, report.Text));
+        AgentMessage message = Assert.IsType<AgentMessage>(entries[1]);
+        Assert.Equal(("android apps", "Plan prêt."), (message.Sender, message.Text));
+    }
+
     /// <summary>Command output and tool results lose the terminal's color codes, as /compact prints them.</summary>
     [Fact]
     public async Task Removes_terminal_color_codes_from_output()
@@ -308,7 +326,8 @@ public sealed class JsonlTranscriptSourceTests
 
         CountingReads counting = new();
         JsonlTranscriptSource later = new(folder.Path, counting, new TranscriptSnapshots(cache.Path));
-        Assert.Null(await later.ReadRecentAsync(Session));
+        // The end shown first is the snapshot's tail, as it was read, before the line added since.
+        Assert.Equal("Réponse", Describe((await later.ReadRecentAsync(Session))!.Entries[^1]));
         Conversation restored = (await later.ReadAsync(Session))!;
         Conversation fresh = (await new JsonlTranscriptSource(folder.Path).ReadAsync(Session))!;
 
@@ -337,6 +356,33 @@ public sealed class JsonlTranscriptSourceTests
         Assert.Equal(["Remplacé", "Et plus long encore"], (await later.ReadAsync(Session))!.Entries.Select(Describe));
     }
 
+    /// <summary>
+    /// The tail keeps only the last records, and a transcript whose snapshot no longer matches shows no tail: the
+    /// end would come from what the file no longer holds.
+    /// </summary>
+    [Fact]
+    public async Task Keeps_the_last_records_in_the_tail_and_drops_it_with_its_snapshot()
+    {
+        SessionId other = new(Guid.Parse("bbbbbbbb-0000-0000-0000-000000000002"));
+        using TempFolder folder = new();
+        using TempFolder cache = new();
+        int count = TranscriptSnapshots.TailRecords + 100;
+        Write(folder, [.. Enumerable.Range(0, count).Select(index => Prompt($"p{index}", index == 0 ? null : $"p{index - 1}", $"{index}"))]);
+        folder.Write($"-home-joff-Sources/{other}.jsonl", Prompt("q1", null, "Autre") + "\n");
+        JsonlTranscriptSource first = new(folder.Path, snapshots: new TranscriptSnapshots(cache.Path));
+        await first.ReadAsync(Session);
+        await first.ReadAsync(other);
+
+        Conversation tail = (await new JsonlTranscriptSource(folder.Path, snapshots: new TranscriptSnapshots(cache.Path)).ReadRecentAsync(Session))!;
+        Assert.Equal(TranscriptSnapshots.TailRecords, tail.Entries.Count);
+        Assert.Equal($"{count - 1}", Describe(tail.Entries[^1]));
+
+        Assert.Single(Directory.GetFiles(cache.Path, "*.tail"));
+        Write(folder, Prompt("n1", null, "Remplacé " + new string('x', 20_000)));
+        await new JsonlTranscriptSource(folder.Path, snapshots: new TranscriptSnapshots(cache.Path)).ReadAsync(Session);
+        Assert.Empty(Directory.GetFiles(cache.Path, "*.tail"));
+    }
+
     /// <summary>A snapshot unused for seven days is deleted at the next start.</summary>
     [Fact]
     public async Task Deletes_snapshots_unused_for_seven_days()
@@ -349,10 +395,10 @@ public sealed class JsonlTranscriptSourceTests
         JsonlTranscriptSource first = new(folder.Path, snapshots: new TranscriptSnapshots(cache.Path));
         await first.ReadAsync(Session);
         await first.ReadAsync(other);
-        Assert.Single(Directory.GetFiles(cache.Path));
+        Assert.Equal(2, Directory.GetFiles(cache.Path).Length);
 
         _ = new TranscriptSnapshots(cache.Path, DateTimeOffset.UtcNow.AddDays(6));
-        Assert.Single(Directory.GetFiles(cache.Path));
+        Assert.Equal(2, Directory.GetFiles(cache.Path).Length);
         _ = new TranscriptSnapshots(cache.Path, DateTimeOffset.UtcNow.AddDays(8));
         Assert.Empty(Directory.GetFiles(cache.Path));
     }

@@ -42,6 +42,15 @@ public sealed class ImagePromptTests
         Assert.False(ImagePrompt.SameMessage("Autre chose [Image #1]", sent));
     }
 
+    /// <summary>As the reader gives it, with a mark for the image block too, the prompt is still the message sent.</summary>
+    [Fact]
+    public void Recognizes_a_message_read_with_its_image_block()
+    {
+        string sent = ImagePrompt.Append("il se passe des trucs", ["/home/joff/.claude/session-images/20261206-005413-2a60bf.png"]);
+
+        Assert.True(ImagePrompt.SameMessage("[Image #20]il se passe des trucs\n[image]", sent));
+    }
+
     /// <summary>Two images named in the same second still get different names.</summary>
     [Fact]
     public void Names_two_images_apart()

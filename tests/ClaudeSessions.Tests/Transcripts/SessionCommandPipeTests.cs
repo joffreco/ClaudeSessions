@@ -79,6 +79,63 @@ public sealed class SessionCommandPipeTests
         Assert.Equal(["key " + Tab + " Escape"], received.Calls);
     }
 
+    /// <summary>The screen of a tab comes back whole, and characters typed reach its terminal.</summary>
+    [Fact]
+    public async Task Reads_the_screen_and_types()
+    {
+        string name = PipeName();
+        RecordingCommands received = new();
+        using SessionCommandPipe server = new(name);
+        server.Listen(received);
+        SessionCommandPipe client = new(name);
+
+        TerminalView? screen = await client.ReadScreenAsync(Tab);
+        PromptOutcome typed = await client.TypeAsync(Tab, "2");
+
+        Assert.Equal(["❯ 1. Default", "  2. Sonnet"], screen?.Lines);
+        Assert.Equal(80, screen?.Columns);
+        Assert.Equal(PromptOutcome.Sent, typed);
+        Assert.Equal(["screen " + Tab, "type " + Tab + " 2"], received.Calls);
+    }
+
+    /// <summary>An update asked from Conversations is checked, followed and applied through the pipe, with what the user needs to decide.</summary>
+    [Fact]
+    public async Task Carries_an_update_asked_from_conversations()
+    {
+        string name = PipeName();
+        RecordingCommands received = new();
+        using SessionCommandPipe server = new(name);
+        server.Listen(received);
+        SessionCommandPipe client = new(name);
+
+        UpdateStatus? checking = await client.CheckUpdateAsync();
+        UpdateStatus? found = await client.ReadUpdateStatusAsync();
+        UpdateStatus? building = await client.ApplyUpdateAsync("abc123", UpdateTarget.ClaudeSessions);
+
+        Assert.Equal(UpdateState.Checking, checking?.State);
+        Assert.Equal(("abc123", 2), (found?.Head, found?.UncommittedFiles));
+        Assert.Equal(["feat: « menus »"], found?.Changes);
+        Assert.Equal(["Branché"], found?.BusySessions);
+        Assert.Equal(UpdateState.Building, building?.State);
+        Assert.Equal(["updatecheck", "updatestatus", "updateapply abc123"], received.Calls);
+    }
+
+    /// <summary>An update of Conversations alone goes by its own command, which an older ClaudeSessions leaves unanswered.</summary>
+    [Fact]
+    public async Task Carries_an_update_of_conversations_alone()
+    {
+        string name = PipeName();
+        RecordingCommands received = new();
+        using SessionCommandPipe server = new(name);
+        server.Listen(received);
+        SessionCommandPipe client = new(name);
+
+        UpdateStatus? building = await client.ApplyUpdateAsync("abc123", UpdateTarget.Conversations);
+
+        Assert.Equal(UpdateState.Building, building?.State);
+        Assert.Equal(["updateconversations abc123"], received.Calls);
+    }
+
     /// <summary>A tab looked at in Conversations reaches ClaudeSessions, which answers whether a window holds it.</summary>
     [Fact]
     public async Task Marks_a_tab_seen()
@@ -229,6 +286,36 @@ public sealed class SessionCommandPipeTests
         {
             Calls.Add($"approveplan {tabId} {autoMode}");
             return Task.FromResult(AnswerOutcome.Done);
+        }
+
+        public Task<TerminalView?> ReadScreenAsync(TabId tabId)
+        {
+            Calls.Add($"screen {tabId}");
+            return Task.FromResult<TerminalView?>(new TerminalView(["❯ 1. Default", "  2. Sonnet"], 80));
+        }
+
+        public Task<PromptOutcome> TypeAsync(TabId tabId, string text)
+        {
+            Calls.Add($"type {tabId} {text}");
+            return Task.FromResult(PromptOutcome.Sent);
+        }
+
+        public Task<UpdateStatus?> CheckUpdateAsync()
+        {
+            Calls.Add("updatecheck");
+            return Task.FromResult<UpdateStatus?>(UpdateStatus.Of(UpdateState.Checking));
+        }
+
+        public Task<UpdateStatus?> ReadUpdateStatusAsync()
+        {
+            Calls.Add("updatestatus");
+            return Task.FromResult<UpdateStatus?>(new UpdateStatus(UpdateState.Available, "abc123", ["feat: « menus »"], 2, ["Branché"], ""));
+        }
+
+        public Task<UpdateStatus?> ApplyUpdateAsync(string head, UpdateTarget target)
+        {
+            Calls.Add(target == UpdateTarget.Conversations ? $"updateconversations {head}" : $"updateapply {head}");
+            return Task.FromResult<UpdateStatus?>(UpdateStatus.Of(UpdateState.Building));
         }
 
         public Task<WindowOutcome> MarkSeenAsync(TabId tabId)

@@ -77,7 +77,7 @@ internal sealed class UpdateFlow(Window owner, AppSettings settings, ISessionCom
             Inform("La compilation a échoué ; l'app continue avec la version actuelle.\n\n" + build.Tail, MessageBoxImage.Error);
             return;
         }
-        if (SelfUpdater.StartInstaller(source, "Conversations") is string error)
+        if (SelfUpdater.StartInstaller(source, "Conversations", waitForExit: true) is string error)
         {
             Inform("L'installeur n'a pas démarré ; l'app continue avec la version actuelle.\n\n" + error, MessageBoxImage.Error);
             return;

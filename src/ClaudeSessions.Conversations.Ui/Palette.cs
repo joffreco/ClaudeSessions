@@ -39,40 +39,97 @@ internal static class Palette
     /// <summary>Font size of code and of secondary text.</summary>
     public const double CodeSize = 13;
 
+    // Three levels of surface over the background (card, bubble, subtle), one accent kept for what acts, and
+    // muted signal colors.
     private static readonly Dictionary<string, uint> Dark = new()
     {
         [Background] = 0xFF0C0C0C,
-        [Text] = 0xFFCCCCCC,
-        [Secondary] = 0xFF9A9A9A,
-        [Tertiary] = 0xFF767676,
-        [Card] = 0xFF141414,
-        [Bubble] = 0xFF1C1C1C,
-        [Stroke] = 0xFF262626,
-        [Subtle] = 0xFF1E1E1E,
-        [AnswerRule] = 0x993A96DD,
-        [Accent] = 0xFF3A96DD,
-        [Success] = 0xFF16C60C,
-        [Critical] = 0xFFE74856,
-        [Finished] = 0x3316C60C,
+        [Text] = 0xFFE6E6E6,
+        [Secondary] = 0xFFA3A3A3,
+        [Tertiary] = 0xFF737373,
+        [Card] = 0xFF131313,
+        [Bubble] = 0xFF1E1E1E,
+        [Stroke] = 0xFF2A2A2A,
+        [Subtle] = 0xFF262626,
+        [AnswerRule] = 0x994C8DF6,
+        [Accent] = 0xFF4C8DF6,
+        [Success] = 0xFF3FB950,
+        [Critical] = 0xFFF85149,
+        [Finished] = 0x333FB950,
         [Approval] = 0x66F7931E,
     };
 
     private static readonly Dictionary<string, uint> Light = new()
     {
         [Background] = 0xFFFAFAFA,
-        [Text] = 0xFF383A42,
-        [Secondary] = 0xFF5C5F69,
-        [Tertiary] = 0xFF8A8C94,
-        [Card] = 0xFFF2F2F2,
+        [Text] = 0xFF1F2328,
+        [Secondary] = 0xFF59636E,
+        [Tertiary] = 0xFF8C959F,
+        [Card] = 0xFFF3F3F3,
         [Bubble] = 0xFFECECEC,
-        [Stroke] = 0xFFE0E0E0,
-        [Subtle] = 0xFFEAEAEA,
-        [AnswerRule] = 0x990184BC,
-        [Accent] = 0xFF0184BC,
-        [Success] = 0xFF50A14F,
-        [Critical] = 0xFFE45649,
-        [Finished] = 0x3350A14F,
+        [Stroke] = 0xFFDEDEDE,
+        [Subtle] = 0xFFE6E6E6,
+        [AnswerRule] = 0x992563EB,
+        [Accent] = 0xFF2563EB,
+        [Success] = 0xFF1A7F37,
+        [Critical] = 0xFFCF222E,
+        [Finished] = 0x331A7F37,
         [Approval] = 0x66F7931E,
+    };
+
+    // The resources of the Fluent theme that its controls draw with, given the colors above, so that buttons,
+    // fields and menus share them without a style on each.
+    private static readonly (string Fluent, string Ours)[] FluentColors =
+    [
+        ("ButtonBackground", Subtle),
+        ("ButtonBackgroundPointerOver", Stroke),
+        ("ButtonBackgroundPressed", Bubble),
+        ("ButtonForeground", Text),
+        ("ButtonForegroundPointerOver", Text),
+        ("ButtonForegroundPressed", Text),
+        ("ButtonForegroundDisabled", Tertiary),
+        ("AccentButtonBackground", Accent),
+        ("AccentButtonBackgroundDisabled", Subtle),
+        ("AccentButtonForegroundDisabled", Tertiary),
+        ("TextControlBackground", Bubble),
+        ("TextControlBackgroundPointerOver", Bubble),
+        ("TextControlBackgroundFocused", Bubble),
+        ("TextControlBorderBrush", Stroke),
+        ("TextControlBorderBrushPointerOver", Stroke),
+        ("TextControlBorderBrushFocused", Accent),
+        ("TextControlForeground", Text),
+        ("TextControlForegroundPointerOver", Text),
+        ("TextControlForegroundFocused", Text),
+        ("TextControlPlaceholderForeground", Tertiary),
+        ("TextControlPlaceholderForegroundPointerOver", Tertiary),
+        ("TextControlPlaceholderForegroundFocused", Tertiary),
+        ("MenuFlyoutPresenterBackground", Bubble),
+        ("MenuFlyoutPresenterBorderBrush", Stroke),
+        ("FlyoutPresenterBackground", Bubble),
+        ("FlyoutBorderThemeBrush", Stroke),
+    ];
+
+    // The accent button's states and text, which have no color of their own above.
+    private static readonly Dictionary<string, uint> DarkAccentStates = new()
+    {
+        ["AccentButtonBackgroundPointerOver"] = 0xFF6AA1F8,
+        ["AccentButtonBackgroundPressed"] = 0xFF3B7BE0,
+        ["AccentButtonForeground"] = 0xFFFFFFFF,
+        ["AccentButtonForegroundPointerOver"] = 0xFFFFFFFF,
+        ["AccentButtonForegroundPressed"] = 0xFFFFFFFF,
+        ["ButtonBorderBrush"] = 0x00000000,
+        ["ButtonBorderBrushPointerOver"] = 0x00000000,
+        ["ButtonBorderBrushPressed"] = 0x00000000,
+        ["ButtonBorderBrushDisabled"] = 0x00000000,
+        ["AccentButtonBorderBrush"] = 0x00000000,
+        ["AccentButtonBorderBrushPointerOver"] = 0x00000000,
+        ["AccentButtonBorderBrushPressed"] = 0x00000000,
+    };
+
+    private static readonly Dictionary<string, uint> LightAccentStates = new(DarkAccentStates)
+    {
+        ["AccentButtonBackgroundPointerOver"] = 0xFF3B76EE,
+        ["AccentButtonBackgroundPressed"] = 0xFF1D4FC4,
     };
 
     /// <summary>Puts the colors of both modes in an application's resources.</summary>
@@ -85,8 +142,10 @@ internal static class Palette
         {
             dark[Background] = 0xFF000000;
         }
-        resources.ThemeDictionaries[ThemeVariant.Dark] = DictionaryOf(dark);
-        resources.ThemeDictionaries[ThemeVariant.Light] = DictionaryOf(Light);
+        resources.ThemeDictionaries[ThemeVariant.Dark] = DictionaryOf(dark, DarkAccentStates);
+        resources.ThemeDictionaries[ThemeVariant.Light] = DictionaryOf(Light, LightAccentStates);
+        resources["ControlCornerRadius"] = new CornerRadius(Look.RadiusSmall + 4);
+        resources["OverlayCornerRadius"] = new CornerRadius(Look.RadiusMedium);
     }
 
     /// <summary>Binds a property of a control to one of the colors, so that it follows the mode.</summary>
@@ -102,10 +161,18 @@ internal static class Palette
         return control;
     }
 
-    private static ResourceDictionary DictionaryOf(Dictionary<string, uint> colors)
+    private static ResourceDictionary DictionaryOf(Dictionary<string, uint> colors, Dictionary<string, uint> accentStates)
     {
         ResourceDictionary dictionary = [];
         foreach ((string key, uint color) in colors)
+        {
+            dictionary[key] = new ImmutableSolidColorBrush(Color.FromUInt32(color));
+        }
+        foreach ((string fluent, string ours) in FluentColors)
+        {
+            dictionary[fluent] = dictionary[ours];
+        }
+        foreach ((string key, uint color) in accentStates)
         {
             dictionary[key] = new ImmutableSolidColorBrush(Color.FromUInt32(color));
         }

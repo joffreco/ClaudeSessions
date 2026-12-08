@@ -162,7 +162,9 @@ public sealed class BridgeTests : IDisposable
         Assert.Equal(PromptOutcome.Sent, await commands.SendKeyAsync(Tab, SessionKey.Escape));
         Assert.Equal(WindowOutcome.Done, await commands.MarkSeenAsync(Tab));
         Assert.Equal(AnswerOutcome.Done, await commands.AnswerAsync(Tab, new PermissionAnswer("r1", true)));
-        Assert.Equal(["prompt " + Tab + " Deux lignes\net « accents »", "wake", "rewind " + Tab + " Fais « ça » 2 CodeAndConversation", "key " + Tab + " Escape", "seen " + Tab, "answer " + Tab + " r1 True"], _commands.Calls);
+        Assert.Equal("  2. Sonnet", (await commands.ReadScreenAsync(Tab))?.Lines[1]);
+        Assert.Equal(PromptOutcome.Sent, await commands.TypeAsync(Tab, "sonnet"));
+        Assert.Equal(["prompt " + Tab + " Deux lignes\net « accents »", "wake", "rewind " + Tab + " Fais « ça » 2 CodeAndConversation", "key " + Tab + " Escape", "seen " + Tab, "answer " + Tab + " r1 True", "screen " + Tab, "type " + Tab + " sonnet"], _commands.Calls);
     }
 
     /// <summary>A device whose certificate another authority signed is turned away, and so is a bridge it does not know.</summary>
@@ -254,6 +256,36 @@ public sealed class BridgeTests : IDisposable
         {
             Calls.Add($"approveplan {tabId} {autoMode}");
             return Task.FromResult(AnswerOutcome.Expired);
+        }
+
+        public Task<TerminalView?> ReadScreenAsync(TabId tabId)
+        {
+            Calls.Add($"screen {tabId}");
+            return Task.FromResult<TerminalView?>(new TerminalView(["❯ 1. Default", "  2. Sonnet"], 80));
+        }
+
+        public Task<PromptOutcome> TypeAsync(TabId tabId, string text)
+        {
+            Calls.Add($"type {tabId} {text}");
+            return Task.FromResult(PromptOutcome.Sent);
+        }
+
+        public Task<UpdateStatus?> CheckUpdateAsync()
+        {
+            Calls.Add("updatecheck");
+            return Task.FromResult<UpdateStatus?>(UpdateStatus.Of(UpdateState.Checking));
+        }
+
+        public Task<UpdateStatus?> ReadUpdateStatusAsync()
+        {
+            Calls.Add("updatestatus");
+            return Task.FromResult<UpdateStatus?>(new UpdateStatus(UpdateState.Available, "abc123", ["feat: « menus »"], 2, ["Branché"], ""));
+        }
+
+        public Task<UpdateStatus?> ApplyUpdateAsync(string head, UpdateTarget target)
+        {
+            Calls.Add($"updateapply {head}");
+            return Task.FromResult<UpdateStatus?>(UpdateStatus.Of(UpdateState.Building));
         }
 
         public Task<WindowOutcome> MarkSeenAsync(TabId tabId) => Record($"seen {tabId}");

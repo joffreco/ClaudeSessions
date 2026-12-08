@@ -10,6 +10,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shell;
 using System.Windows.Threading;
+using ClaudeSessions.Adapters;
 using ClaudeSessions.Core.Application.Dto;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Transcripts.Domain;
@@ -313,13 +314,13 @@ internal sealed class SessionWindowView : Window
     /// <param name="tabId">The tab, which this window holds.</param>
     /// <param name="text">The message.</param>
     /// <returns>What became of it.</returns>
-    public PromptOutcome SubmitPrompt(TabId tabId, string text)
+    public Task<PromptOutcome> SubmitPromptAsync(TabId tabId, string text)
     {
         if (!_terminals.TryGetValue(tabId, out TabTerminal? terminal))
         {
-            return PromptOutcome.NoSuchTab;
+            return Task.FromResult(PromptOutcome.NoSuchTab);
         }
-        return terminal.SubmitPrompt(text) ? PromptOutcome.Sent : PromptOutcome.NotRunning;
+        return terminal.SubmitPromptAsync(text, step => SubmitTrace.Write(tabId, step));
     }
 
     /// <summary>Approves the plan a tab's session shows, asked by Conversations.</summary>
@@ -341,7 +342,33 @@ internal sealed class SessionWindowView : Window
         {
             return PromptOutcome.NoSuchTab;
         }
+        if (key == SessionKey.ClearField && _statuses.TryGetValue(tabId, out SessionTitle? title) && !title.IsIdle)
+        {
+            return PromptOutcome.Busy;
+        }
         return terminal.SendKey(key) ? PromptOutcome.Sent : PromptOutcome.NotRunning;
+    }
+
+    /// <summary>Reads what a tab's terminal shows, asked by Conversations.</summary>
+    /// <param name="tabId">The tab, which this window holds.</param>
+    /// <returns>The screen, or null when its session does not run.</returns>
+    public TerminalView? ReadScreen(TabId tabId)
+    {
+        return _terminals.TryGetValue(tabId, out TabTerminal? terminal) ? terminal.Screen() : null;
+    }
+
+    /// <summary>Types characters in a tab's terminal, without Enter, asked by Conversations.</summary>
+    /// <param name="tabId">The tab, which this window holds.</param>
+    /// <param name="text">The characters; line breaks and other controls are left out.</param>
+    /// <returns>What became of them.</returns>
+    public PromptOutcome Type(TabId tabId, string text)
+    {
+        if (!_terminals.TryGetValue(tabId, out TabTerminal? terminal))
+        {
+            return PromptOutcome.NoSuchTab;
+        }
+        string printable = new([.. text.Where(c => !char.IsControl(c))]);
+        return printable.Length > 0 && terminal.TypeText(printable) ? PromptOutcome.Sent : PromptOutcome.NotRunning;
     }
 
     /// <summary>Takes a tab's session back to before one of the user's messages, asked by Conversations.</summary>

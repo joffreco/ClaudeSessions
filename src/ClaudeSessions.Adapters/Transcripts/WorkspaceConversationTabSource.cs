@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
+using ClaudeSessions.Adapters.Files;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Transcripts.Domain;
 using ClaudeSessions.Core.Transcripts.Interfaces;
@@ -15,13 +16,19 @@ namespace ClaudeSessions.Adapters.Transcripts;
 /// </summary>
 public sealed class WorkspaceConversationTabSource : IConversationTabSource
 {
+    /// <summary>Largest workspace.json accepted.</summary>
+    public const int MaxBytes = 16 * 1024 * 1024;
+
     private readonly string _path;
+    private readonly IFileAccess _files;
 
     /// <summary>Creates the source.</summary>
     /// <param name="path">The path of workspace.json.</param>
-    public WorkspaceConversationTabSource(string path)
+    /// <param name="files">Where the file is read; the files of this computer by default.</param>
+    public WorkspaceConversationTabSource(string path, IFileAccess? files = null)
     {
         _path = path;
+        _files = files ?? LocalFileAccess.Instance;
     }
 
     /// <inheritdoc />
@@ -29,8 +36,11 @@ public sealed class WorkspaceConversationTabSource : IConversationTabSource
     {
         try
         {
-            using FileStream stream = new(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using JsonDocument document = JsonDocument.Parse(stream);
+            if (_files.ReadSmall(_path, MaxBytes) is not byte[] bytes)
+            {
+                return null;
+            }
+            using JsonDocument document = JsonDocument.Parse(bytes);
             return TabsOf(document.RootElement);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)

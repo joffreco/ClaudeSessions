@@ -105,8 +105,8 @@ public sealed class AttentionTrackerTests
         bool started = _tracker.RequestApproval(_tab, watched: false);
 
         Assert.True(started);
-        Assert.True(_tracker.AsksApproval(_tab));
         Assert.True(_tracker.IsWaiting(_tab));
+        Assert.Equal(TabAttention.Approval, _tracker.AttentionOf(_tab));
     }
 
     /// <summary>A question asked under the user's eyes needs no signal.</summary>
@@ -127,7 +127,7 @@ public sealed class AttentionTrackerTests
 
         _tracker.Observe(_tab, Working, watched: false);
 
-        Assert.True(_tracker.AsksApproval(_tab));
+        Assert.Equal(TabAttention.Approval, _tracker.AttentionOf(_tab));
     }
 
     /// <summary>Looking at the tab ends the wait for an approval.</summary>
@@ -139,7 +139,6 @@ public sealed class AttentionTrackerTests
         bool wasWaiting = _tracker.Seen(_tab);
 
         Assert.True(wasWaiting);
-        Assert.False(_tracker.AsksApproval(_tab));
         Assert.False(_tracker.IsWaiting(_tab));
     }
 
@@ -173,7 +172,7 @@ public sealed class AttentionTrackerTests
 
         _tracker.Forget(_tab);
 
-        Assert.False(_tracker.AsksApproval(_tab));
+        Assert.Equal(TabAttention.None, _tracker.AttentionOf(_tab));
     }
 
     /// <summary>A forgotten tab starts over, as after a relaunch.</summary>

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
+using ClaudeSessions.Core.Transcripts.Application;
 
 namespace ClaudeSessions.Conversations.Views;
 
@@ -94,18 +95,13 @@ internal sealed class PastedImages
     /// <returns>The message to send.</returns>
     public string AppendTo(string text)
     {
-        if (_paths.Count == 0)
-        {
-            return text;
-        }
-        string paths = string.Join("\n", _paths);
-        return text.Length == 0 ? paths : text + "\n\n" + paths;
+        return ImagePrompt.Append(text, _paths);
     }
 
     // Saves an image as PNG in the WSL folder and returns its WSL path; null when it cannot be written.
     private string? Save(BitmapSource image)
     {
-        string name = $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}.png";
+        string name = ImagePrompt.FileName(DateTime.Now, "png");
         string wslPath = $"{_wslFolder}/{name}";
         try
         {

@@ -1,7 +1,9 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using ClaudeSessions.Adapters.Transcripts.Dto;
@@ -32,6 +34,9 @@ internal static class TranscriptLineParser
     /// <summary>A message from Claude Code itself: command output, compaction, notices.</summary>
     public const string System = "system";
 
+    /// <summary>The attachment type of a message typed while Claude worked, which Claude Code hands it mid-turn.</summary>
+    public const string QueuedCommand = "queued_command";
+
     private const string Ellipsis = "…";
 
     /// <summary>Reads one line of a transcript.</summary>
@@ -43,6 +48,30 @@ internal static class TranscriptLineParser
         {
             using JsonDocument document = JsonDocument.Parse(line);
             return Read(document.RootElement);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Reads the line Claude Code ends a transcript with when it carries the session on in a new one, as an
+    /// automatic compaction does: <c>{"type":"continued-in","continuedInSessionId":...}</c>.
+    /// </summary>
+    /// <param name="line">The line's UTF-8 bytes, without its line break.</param>
+    /// <returns>The session it continues in, or null for any other line.</returns>
+    public static string? ContinuedIn(ReadOnlyMemory<byte> line)
+    {
+        if (line.Span.IndexOf("\"continued-in\""u8) < 0)
+        {
+            return null;
+        }
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(line);
+            JsonElement root = document.RootElement;
+            return root.ValueKind == JsonValueKind.Object && Text(root, "type") == "continued-in" ? OptionalText(root, "continuedInSessionId") : null;
         }
         catch (JsonException)
         {
@@ -95,7 +124,7 @@ internal static class TranscriptLineParser
             Text(root, "subtype"),
             messageId,
             Timestamp(root),
-            content.ValueKind == JsonValueKind.String ? Cap(content.GetString() ?? "") : null,
+            content.ValueKind == JsonValueKind.String ? CappedString(content) : null,
             content.ValueKind == JsonValueKind.Array ? Blocks(content) : [],
             Patch: Patch(root),
             StopReason: stopReason,
@@ -147,10 +176,17 @@ internal static class TranscriptLineParser
     }
 
     // An attachment line links the chain; a skill_listing one also lists the skills, names apart and
-    // "- name: description" lines in its content.
+    // "- name: description" lines in its content; a queued_command one holds a message typed while Claude worked.
     private static TranscriptRecord Attachment(JsonElement root, string kind, string uuid, JsonElement attachment)
     {
         string type = Text(attachment, "type");
+        string? content = type switch
+        {
+            "skill_listing" => Text(attachment, "content"),
+            QueuedCommand when Text(attachment, "commandMode") is "prompt" or "" && attachment.TryGetProperty("prompt", out JsonElement prompt) && prompt.ValueKind == JsonValueKind.String
+                => CappedString(prompt),
+            _ => null,
+        };
         List<string> names = [];
         if (type == "skill_listing" && attachment.TryGetProperty("names", out JsonElement listed) && listed.ValueKind == JsonValueKind.Array)
         {
@@ -173,7 +209,7 @@ internal static class TranscriptLineParser
             "",
             null,
             Timestamp(root),
-            type == "skill_listing" ? Text(attachment, "content") : null,
+            content,
             [],
             type,
             names,
@@ -192,10 +228,10 @@ internal static class TranscriptLineParser
             string type = Text(block, "type");
             blocks.Add(type switch
             {
-                "text" => new TranscriptBlock(type, Cap(Text(block, "text")), "", "", "", false),
-                "thinking" => new TranscriptBlock(type, Cap(Text(block, "thinking")), "", "", "", false),
+                "text" => new TranscriptBlock(type, CappedText(block, "text"), "", "", "", false),
+                "thinking" => new TranscriptBlock(type, CappedText(block, "thinking"), "", "", "", false),
                 "image" => new TranscriptBlock(type, "[image]", "", "", "", false),
-                "tool_use" => new TranscriptBlock(type, "", Text(block, "id"), Text(block, "name"), Cap(Raw(block, "input")), false),
+                "tool_use" => new TranscriptBlock(type, "", Text(block, "id"), Text(block, "name"), CappedRaw(block, "input"), false),
                 "tool_result" => new TranscriptBlock(type, ResultText(block), Text(block, "tool_use_id"), "", "", Flag(block, "is_error")),
                 _ => new TranscriptBlock(type, "", "", "", "", false),
             });
@@ -212,7 +248,7 @@ internal static class TranscriptLineParser
         }
         if (content.ValueKind == JsonValueKind.String)
         {
-            return Cap(content.GetString() ?? "");
+            return CappedString(content);
         }
         if (content.ValueKind != JsonValueKind.Array)
         {
@@ -221,9 +257,14 @@ internal static class TranscriptLineParser
         StringBuilder text = new();
         foreach (JsonElement part in content.EnumerateArray())
         {
+            // Once the cap is reached, the parts after it are not read at all.
+            if (text.Length > MaxTextLength)
+            {
+                break;
+            }
             string piece = part.ValueKind != JsonValueKind.Object ? "" : Text(part, "type") switch
             {
-                "text" => Text(part, "text"),
+                "text" => CappedText(part, "text"),
                 "image" => "[image]",
                 _ => "",
             };
@@ -235,6 +276,94 @@ internal static class TranscriptLineParser
         return Cap(text.ToString());
     }
 
+    private static string CappedText(JsonElement element, string name)
+    {
+        return element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String ? CappedString(value) : "";
+    }
+
+    // The value of a JSON string, cut as Cap does, without first making the whole string: a tool output or a file
+    // read can be megabytes long, and making it whole only to cut it fed the garbage collector. Its escaped UTF-8
+    // bytes are decoded only as far as the cap.
+    private static string CappedString(JsonElement value)
+    {
+        ReadOnlySpan<byte> raw = JsonMarshal.GetRawUtf8Value(value);
+        // A character takes at least one byte: within the cap in bytes, it is within the cap in characters.
+        if (raw.Length <= MaxTextLength + 2)
+        {
+            return value.GetString() ?? "";
+        }
+        int last = raw.Length - 1;
+        char[] buffer = ArrayPool<char>.Shared.Rent(MaxTextLength + 2);
+        try
+        {
+            int count = 0;
+            int index = 1;
+            while (index < last && count < MaxTextLength)
+            {
+                byte current = raw[index];
+                if (current == '\\' && index + 1 < last)
+                {
+                    byte escaped = raw[index + 1];
+                    if (escaped == 'u' && index + 5 < last
+                        && ushort.TryParse(Encoding.ASCII.GetString(raw.Slice(index + 2, 4)), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ushort code))
+                    {
+                        buffer[count++] = (char)code;
+                        index += 6;
+                        continue;
+                    }
+                    buffer[count++] = escaped switch
+                    {
+                        (byte)'n' => '\n',
+                        (byte)'t' => '\t',
+                        (byte)'r' => '\r',
+                        (byte)'b' => '\b',
+                        (byte)'f' => '\f',
+                        _ => (char)escaped,
+                    };
+                    index += 2;
+                }
+                else if (current < 0x80)
+                {
+                    buffer[count++] = (char)current;
+                    index++;
+                }
+                else
+                {
+                    Rune.DecodeFromUtf8(raw[index..last], out Rune rune, out int used);
+                    count += rune.EncodeToUtf16(buffer.AsSpan(count));
+                    index += Math.Max(used, 1);
+                }
+            }
+            string text = new(buffer, 0, Math.Min(count, MaxTextLength));
+            return index < last ? text + Ellipsis : text;
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(buffer);
+        }
+    }
+
+    // The raw JSON of a value, such as a tool's input, cut at the cap without making it whole first.
+    private static string CappedRaw(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out JsonElement value))
+        {
+            return "";
+        }
+        ReadOnlySpan<byte> raw = JsonMarshal.GetRawUtf8Value(value);
+        if (raw.Length <= MaxTextLength)
+        {
+            return value.GetRawText();
+        }
+        // Back to the start of a character, never inside one.
+        int cut = MaxTextLength;
+        while (cut > 0 && (raw[cut] & 0xC0) == 0x80)
+        {
+            cut--;
+        }
+        return Encoding.UTF8.GetString(raw[..cut]) + Ellipsis;
+    }
+
     private static string Text(JsonElement element, string name)
     {
         return OptionalText(element, name) ?? "";
@@ -243,11 +372,6 @@ internal static class TranscriptLineParser
     private static string? OptionalText(JsonElement element, string name)
     {
         return element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-    }
-
-    private static string Raw(JsonElement element, string name)
-    {
-        return element.TryGetProperty(name, out JsonElement value) ? value.GetRawText() : "";
     }
 
     private static bool Flag(JsonElement element, string name)

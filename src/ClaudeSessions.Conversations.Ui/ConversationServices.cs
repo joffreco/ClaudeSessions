@@ -1,0 +1,68 @@
+using ClaudeSessions.Adapters;
+using ClaudeSessions.Adapters.Bridge;
+using ClaudeSessions.Adapters.Files;
+using ClaudeSessions.Adapters.Transcripts;
+using ClaudeSessions.Core.Transcripts.Application;
+using ClaudeSessions.Core.Transcripts.Interfaces;
+
+namespace ClaudeSessions.Conversations.Ui;
+
+/// <summary>
+/// What Conversations reads and sends, on this computer or from another device through the bridge: the same
+/// adapters either way, given the local files or <see cref="RemoteFileAccess"/>.
+/// </summary>
+/// <param name="Tabs">The tabs of the open ClaudeSessions windows, with their current session.</param>
+/// <param name="Transcripts">The transcripts of the sessions, read whole for the conversation shown.</param>
+/// <param name="Recent">
+/// The same transcripts read from their end, shown while the whole of a long one comes; apart, so that this short
+/// read never waits behind the whole one.
+/// </param>
+/// <param name="Commands">The commands carried out by ClaudeSessions.</param>
+/// <param name="StatusLines">The status lines of the sessions.</param>
+/// <param name="TabStates">The state of the tabs as ClaudeSessions paints them.</param>
+/// <param name="Prompts">The dialogs of Claude Code the hook offers, to answer them from Conversations.</param>
+public sealed record ConversationServices(
+    ConversationTabs Tabs,
+    ITranscriptSource Transcripts,
+    ITranscriptSource Recent,
+    ISessionCommands Commands,
+    IStatusLineSource StatusLines,
+    ITabStateSource TabStates,
+    IPermissionPrompts Prompts)
+{
+    /// <summary>Gets where the images of a message are saved; null where images cannot be sent.</summary>
+    public IImageDrop? Images { get; init; }
+
+    /// <summary>Reads the files of this computer.</summary>
+    /// <param name="roots">Where the files are.</param>
+    /// <param name="commands">The channel to ClaudeSessions, usually its named pipe.</param>
+    /// <returns>The services.</returns>
+    public static ConversationServices Local(BridgeRoots roots, ISessionCommands commands)
+    {
+        return Of(roots, LocalFileAccess.Instance, commands);
+    }
+
+    /// <summary>Reads the files of the computer running ClaudeSessions through the bridge, and sends the commands there.</summary>
+    /// <param name="connection">The connection to the bridge.</param>
+    /// <param name="roots">Where the files are on that computer, as the bridge said.</param>
+    /// <param name="snapshotFolder">Where what was read of the transcripts is kept between starts; none when null.</param>
+    /// <returns>The services.</returns>
+    public static ConversationServices Remote(BridgeConnection connection, BridgeRoots roots, string? snapshotFolder = null)
+    {
+        TranscriptSnapshots? snapshots = snapshotFolder is null ? null : new TranscriptSnapshots(snapshotFolder);
+        return Of(roots, new RemoteFileAccess(connection), new RemoteSessionCommands(connection), snapshots) with { Images = new RemoteImageDrop(connection) };
+    }
+
+    private static ConversationServices Of(BridgeRoots roots, IFileAccess files, ISessionCommands commands, TranscriptSnapshots? snapshots = null)
+    {
+        return new ConversationServices(
+            new ConversationTabs(new WorkspaceConversationTabSource(roots.Workspace, files), new HookFileTabSessionSource(roots.SessionRecords, files)),
+            new JsonlTranscriptSource(roots.Projects, files, snapshots),
+            new JsonlTranscriptSource(roots.Projects, files, snapshots),
+            commands,
+            new StatusLineFiles(roots.StatusLines, files),
+            // A bridge older than the published states names no file: no tab state, as before them.
+            new TabStateFile(roots.TabStates ?? "", files),
+            new PermissionPromptFiles(roots.SessionRecords, files));
+    }
+}

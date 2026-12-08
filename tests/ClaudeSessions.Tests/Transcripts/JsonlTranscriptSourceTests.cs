@@ -208,6 +208,183 @@ public sealed class JsonlTranscriptSourceTests
         Assert.Equal(["Bonjour"], conversation.Entries.Select(Describe));
     }
 
+    /// <summary>A message typed while Claude worked, recorded as a queued_command attachment, shows as a prompt.</summary>
+    [Fact]
+    public async Task Shows_a_message_typed_while_Claude_worked()
+    {
+        using TempFolder folder = new();
+        Write(
+            folder,
+            Prompt("p1", null, "Corrige le lag"),
+            Reply("a1", "p1", "m1", new { type = "text", text = "Je regarde." }),
+            Line(new { type = "attachment", uuid = "q1", parentUuid = "a1", isSidechain = false, timestamp = Time, attachment = new { type = "queued_command", prompt = "fini", commandMode = "prompt" } }),
+            Line(new { type = "attachment", uuid = "q2", parentUuid = "q1", isSidechain = false, timestamp = Time, attachment = new { type = "queued_command", prompt = "ls", commandMode = "bash" } }),
+            Reply("a2", "q2", "m2", new { type = "text", text = "Merci." }));
+
+        Conversation? conversation = await new JsonlTranscriptSource(folder.Path).ReadAsync(Session);
+
+        Assert.Equal(["Corrige le lag", "Je regarde.", "fini", "Merci."], conversation!.Entries.Select(Describe));
+    }
+
+    /// <summary>Read in tiny chunks, so that lines straddle them, a transcript gives the same conversation as read whole.</summary>
+    [Fact]
+    public async Task Reads_lines_cut_across_chunks()
+    {
+        using TempFolder folder = new();
+        Write(
+            folder,
+            Prompt("p1", null, "Bonjour, ça va ? « oui »"),
+            Reply("a1", "p1", "m1", new { type = "text", text = "Très bien.\nEt toi ?" }),
+            Prompt("p2", "a1", "Une dernière question"),
+            Reply("a2", "p2", "m2", new { type = "text", text = "Voilà." }));
+
+        Conversation? whole = await new JsonlTranscriptSource(folder.Path).ReadAsync(Session);
+        Conversation? chunked = await new JsonlTranscriptSource(folder.Path, new ShortReads(7)).ReadAsync(Session);
+
+        Assert.Equal(whole!.Entries.Select(Describe), chunked!.Entries.Select(Describe));
+        Assert.Equal(["Bonjour, ça va ? « oui »", "Très bien.\nEt toi ?", "Une dernière question", "Voilà."], chunked.Entries.Select(Describe));
+    }
+
+    /// <summary>A text past the cap is cut as before, escapes and accents included, without being made whole first.</summary>
+    [Fact]
+    public async Task Cuts_long_texts_at_the_cap()
+    {
+        string unit = "é\"\\\n\t☃😀a";
+        string longText = string.Concat(Enumerable.Repeat(unit, (TranscriptLineParserCap / unit.Length) + 50));
+        using TempFolder folder = new();
+        Write(folder, Prompt("p1", null, longText), Reply("a1", "p1", "m1", new { type = "text", text = longText }));
+
+        Conversation? conversation = await new JsonlTranscriptSource(folder.Path).ReadAsync(Session);
+
+        string expected = longText[..TranscriptLineParserCap] + "…";
+        Assert.Equal([expected, expected], conversation!.Entries.Select(Describe));
+    }
+
+    /// <summary>
+    /// A session carried on in a new one, as an automatic compaction does, is followed there: before the first
+    /// read from the end of its file, and when the line arrives while it is read.
+    /// </summary>
+    [Fact]
+    public async Task Follows_a_session_continued_in_a_new_one()
+    {
+        SessionId next = new(Guid.Parse("bbbbbbbb-0000-0000-0000-000000000002"));
+        string continued = Line(new { type = "continued-in", sessionId = Session.ToString(), continuedInSessionId = next.ToString() });
+        using TempFolder folder = new();
+        Write(folder, Prompt("p1", null, "Avant la compaction"), continued);
+        folder.Write($"-home-joff-Sources/{next}.jsonl", Prompt("q1", null, "Après la compaction") + "\n");
+        JsonlTranscriptSource source = new(folder.Path);
+
+        Assert.Equal(["Après la compaction"], (await source.ReadAsync(Session))!.Entries.Select(Describe));
+
+        using TempFolder later = new();
+        string path = Write(later, Prompt("p1", null, "Avant la compaction"));
+        later.Write($"-home-joff-Sources/{next}.jsonl", Prompt("q1", null, "Après la compaction") + "\n");
+        JsonlTranscriptSource reading = new(later.Path);
+        Assert.Equal(["Avant la compaction"], (await reading.ReadAsync(Session))!.Entries.Select(Describe));
+        File.AppendAllText(path, continued + "\n");
+        Assert.Equal(["Après la compaction"], (await reading.ReadAsync(Session))!.Entries.Select(Describe));
+    }
+
+    private const int TranscriptLineParserCap = 20_000;
+
+    // Serves at most a few bytes per read, as a remote file read in small pieces would.
+    /// <summary>
+    /// With snapshots, a session no longer read is written to disk and dropped; a later start restores it and
+    /// reads only the bytes added since, plus the few compared, and skips the end of the transcript.
+    /// </summary>
+    [Fact]
+    public async Task Restores_a_snapshot_and_reads_only_what_was_added()
+    {
+        SessionId other = new(Guid.Parse("bbbbbbbb-0000-0000-0000-000000000002"));
+        using TempFolder folder = new();
+        using TempFolder cache = new();
+        string long_ = new('x', 60_000);
+        string path = Write(folder, Prompt("p1", null, "Un " + long_), Reply("a1", "p1", "m1", Text("Réponse")), Result("r1", "a1", "t1", "Sortie"));
+        folder.Write($"-home-joff-Sources/{other}.jsonl", Prompt("q1", null, "Autre") + "\n");
+        JsonlTranscriptSource first = new(folder.Path, snapshots: new TranscriptSnapshots(cache.Path));
+        await first.ReadAsync(Session);
+        await first.ReadAsync(other);
+        File.AppendAllText(path, Prompt("p2", "r1", "Deux") + "\n");
+
+        CountingReads counting = new();
+        JsonlTranscriptSource later = new(folder.Path, counting, new TranscriptSnapshots(cache.Path));
+        Assert.Null(await later.ReadRecentAsync(Session));
+        Conversation restored = (await later.ReadAsync(Session))!;
+        Conversation fresh = (await new JsonlTranscriptSource(folder.Path).ReadAsync(Session))!;
+
+        Assert.Equal(fresh.Entries.Select(Describe), restored.Entries.Select(Describe));
+        Assert.Equal("Deux", Describe(restored.Entries[^1]));
+        // The last 4 KB twice for a continued-in line, 4 KB and 1 KB compared, and the line added.
+        Assert.InRange(counting.Bytes, 1, 15_000);
+    }
+
+    /// <summary>A transcript that no longer starts with the same bytes is read again from the start.</summary>
+    [Fact]
+    public async Task Ignores_a_snapshot_of_a_replaced_transcript()
+    {
+        SessionId other = new(Guid.Parse("bbbbbbbb-0000-0000-0000-000000000002"));
+        using TempFolder folder = new();
+        using TempFolder cache = new();
+        Write(folder, Prompt("p1", null, "Avant"), Prompt("p2", "p1", "Encore"));
+        folder.Write($"-home-joff-Sources/{other}.jsonl", Prompt("q1", null, "Autre") + "\n");
+        JsonlTranscriptSource first = new(folder.Path, snapshots: new TranscriptSnapshots(cache.Path));
+        await first.ReadAsync(Session);
+        await first.ReadAsync(other);
+        Write(folder, Prompt("n1", null, "Remplacé"), Prompt("n2", "n1", "Et plus long encore"));
+
+        JsonlTranscriptSource later = new(folder.Path, snapshots: new TranscriptSnapshots(cache.Path));
+
+        Assert.Equal(["Remplacé", "Et plus long encore"], (await later.ReadAsync(Session))!.Entries.Select(Describe));
+    }
+
+    /// <summary>A snapshot unused for seven days is deleted at the next start.</summary>
+    [Fact]
+    public async Task Deletes_snapshots_unused_for_seven_days()
+    {
+        SessionId other = new(Guid.Parse("bbbbbbbb-0000-0000-0000-000000000002"));
+        using TempFolder folder = new();
+        using TempFolder cache = new();
+        Write(folder, Prompt("p1", null, "Un"));
+        folder.Write($"-home-joff-Sources/{other}.jsonl", Prompt("q1", null, "Autre") + "\n");
+        JsonlTranscriptSource first = new(folder.Path, snapshots: new TranscriptSnapshots(cache.Path));
+        await first.ReadAsync(Session);
+        await first.ReadAsync(other);
+        Assert.Single(Directory.GetFiles(cache.Path));
+
+        _ = new TranscriptSnapshots(cache.Path, DateTimeOffset.UtcNow.AddDays(6));
+        Assert.Single(Directory.GetFiles(cache.Path));
+        _ = new TranscriptSnapshots(cache.Path, DateTimeOffset.UtcNow.AddDays(8));
+        Assert.Empty(Directory.GetFiles(cache.Path));
+    }
+
+    private sealed class CountingReads : ClaudeSessions.Adapters.Files.IFileAccess
+    {
+        public long Bytes { get; private set; }
+
+        public ClaudeSessions.Adapters.Files.FileSlice? Read(string path, long offset, int maxLength)
+        {
+            ClaudeSessions.Adapters.Files.FileSlice? slice = ClaudeSessions.Adapters.Files.LocalFileAccess.Instance.Read(path, offset, maxLength);
+            Bytes += slice?.Data.Length ?? 0;
+            return slice;
+        }
+
+        public string? Find(string directory, string name) => ClaudeSessions.Adapters.Files.LocalFileAccess.Instance.Find(directory, name);
+
+        public void Delete(string path) => ClaudeSessions.Adapters.Files.LocalFileAccess.Instance.Delete(path);
+    }
+
+    private sealed class ShortReads(int bytes) : ClaudeSessions.Adapters.Files.IFileAccess
+    {
+        public ClaudeSessions.Adapters.Files.FileSlice? Read(string path, long offset, int maxLength)
+        {
+            return ClaudeSessions.Adapters.Files.LocalFileAccess.Instance.Read(path, offset, Math.Min(maxLength, bytes));
+        }
+
+        public string? Find(string directory, string name) => ClaudeSessions.Adapters.Files.LocalFileAccess.Instance.Find(directory, name);
+
+        public void Delete(string path) => ClaudeSessions.Adapters.Files.LocalFileAccess.Instance.Delete(path);
+    }
+
     /// <summary>Each read takes only what was added; a line still being written waits for the next read.</summary>
     [Fact]
     public async Task Reads_only_complete_lines_added_since_the_last_read()

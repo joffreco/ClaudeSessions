@@ -53,6 +53,29 @@ public sealed class TurnActivityTests
         Assert.Equal("Bash", TurnActivity.Of(waiting, later)?.RunningTool);
     }
 
+    /// <summary>A question of Claude or a plan to approve, not answered yet, waits for the user; another tool does not.</summary>
+    [Theory]
+    [InlineData("AskUserQuestion", true)]
+    [InlineData("ExitPlanMode", true)]
+    [InlineData("Bash", false)]
+    public void A_question_waits_for_the_user(string tool, bool awaits)
+    {
+        Conversation conversation = Of(new UserPrompt(Sent, "Liste"), new AssistantMessage(Sent.AddSeconds(2), [new ToolCall("t1", tool, "{}", null)]));
+
+        Assert.Equal(awaits, TurnActivity.Of(conversation, Sent.AddSeconds(30))?.AwaitsAnswer);
+    }
+
+    /// <summary>Once answered, the question no longer waits.</summary>
+    [Fact]
+    public void An_answered_question_no_longer_waits()
+    {
+        Conversation conversation = Of(
+            new UserPrompt(Sent, "Liste"),
+            new AssistantMessage(Sent.AddSeconds(2), [new ToolCall("t1", "AskUserQuestion", "{}", new ToolResult("Tableau compact", false))]));
+
+        Assert.False(TurnActivity.Of(conversation, Sent.AddSeconds(30))?.AwaitsAnswer);
+    }
+
     private static Conversation Of(params ConversationEntry[] entries)
     {
         return new Conversation(Session, entries, []);

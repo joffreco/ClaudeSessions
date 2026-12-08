@@ -31,6 +31,17 @@ internal static class ConversationDocumentBuilder
     private static readonly string[] SummaryKeys = ["command", "file_path", "path", "pattern", "url", "query", "description", "prompt"];
     private static readonly IMarkdownActions ReadOnly = new ReadOnlyActions();
 
+    /// <summary>Draws a piece of Markdown on its own, read only, such as a plan to approve.</summary>
+    /// <param name="markdown">The Markdown.</param>
+    /// <returns>The document.</returns>
+    public static FlowDocument MarkdownOnly(string markdown)
+    {
+        FlowDocument document = MarkdownDocumentBuilder.NewDocument();
+        document.PagePadding = new Thickness(0);
+        document.Blocks.AddRange(MarkdownDocumentBuilder.BlocksOf(MarkdownReader.Read(markdown), ReadOnly));
+        return document;
+    }
+
     /// <summary>Creates an empty conversation document in the body font and colors.</summary>
     /// <returns>The document.</returns>
     public static FlowDocument NewDocument()
@@ -291,17 +302,16 @@ internal static class ConversationDocumentBuilder
         return blocks;
     }
 
-    // The final response: the time, then the answer in a card with an accent rule on the left.
+    // The final response: the time, then the answer behind a thin, muted rule on the left, on the window's background.
     private static Section FinalResponse(DateTimeOffset? timestamp, List<Block> blocks)
     {
         Section answer = new()
         {
-            BorderThickness = new Thickness(3, 0, 0, 0),
-            Padding = new Thickness(16, 10, 16, 6),
+            BorderThickness = new Thickness(2, 0, 0, 0),
+            Padding = new Thickness(16, 4, 16, 2),
             Margin = new Thickness(0, 2, 0, 14),
         };
-        answer.SetResourceReference(Block.BorderBrushProperty, "AccentFillColorDefaultBrush");
-        answer.SetResourceReference(Block.BackgroundProperty, "CardBackgroundFillColorDefaultBrush");
+        answer.SetResourceReference(Block.BorderBrushProperty, Palette.AnswerRuleKey);
         blocks.Add(Time(timestamp, TextAlignment.Left));
         blocks.Add(answer);
         return answer;

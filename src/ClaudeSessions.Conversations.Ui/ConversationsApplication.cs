@@ -1,0 +1,44 @@
+using System;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Styling;
+using Avalonia.Themes.Fluent;
+
+namespace ClaudeSessions.Conversations.Ui;
+
+/// <summary>
+/// The application, the same on every platform: the Fluent theme following the system's light or dark mode, the
+/// colors of Conversations, and <see cref="MainView"/> as a window on a computer or the whole screen on a phone.
+/// Each platform's entry point sets <see cref="Connect"/> before starting it.
+/// </summary>
+public sealed class ConversationsApplication : Application
+{
+    /// <summary>Gets or sets how the platform opens the services; set before the application starts.</summary>
+    public static Func<Task<ConversationServices>>? Connect { get; set; }
+
+    /// <inheritdoc />
+    public override void Initialize()
+    {
+        Styles.Add(new FluentTheme());
+        RequestedThemeVariant = ThemeVariant.Default;
+        Palette.AddTo(Resources);
+    }
+
+    /// <inheritdoc />
+    public override void OnFrameworkInitializationCompleted()
+    {
+        Func<Task<ConversationServices>> connect = Connect ?? throw new InvalidOperationException("No way to open the services was set.");
+        switch (ApplicationLifetime)
+        {
+            case IClassicDesktopStyleApplicationLifetime desktop:
+                desktop.MainWindow = new Window { Title = "Conversations", Width = 1200, Height = 860, Content = new MainView(connect) };
+                break;
+            case ISingleViewApplicationLifetime single:
+                single.MainView = new MainView(connect);
+                break;
+        }
+        base.OnFrameworkInitializationCompleted();
+    }
+}

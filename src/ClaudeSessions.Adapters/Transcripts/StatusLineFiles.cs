@@ -3,6 +3,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
+using ClaudeSessions.Adapters.Files;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Transcripts.Domain;
 using ClaudeSessions.Core.Transcripts.Interfaces;
@@ -21,12 +22,15 @@ public sealed class StatusLineFiles : IStatusLineSource
     public const long MaxBytes = 64 * 1024;
 
     private readonly string _directory;
+    private readonly IFileAccess _files;
 
     /// <summary>Creates the source.</summary>
     /// <param name="directory">The ~/.claude/session-status folder, as Windows sees it.</param>
-    public StatusLineFiles(string directory)
+    /// <param name="files">Where the files are read; the files of this computer by default.</param>
+    public StatusLineFiles(string directory, IFileAccess? files = null)
     {
         _directory = directory;
+        _files = files ?? LocalFileAccess.Instance;
     }
 
     /// <inheritdoc />
@@ -66,13 +70,12 @@ public sealed class StatusLineFiles : IStatusLineSource
     {
         try
         {
-            FileInfo file = new(Path.Combine(_directory, name));
-            if (!file.Exists || file.Length > MaxBytes)
+            byte[]? bytes = _files.ReadSmall(Path.Combine(_directory, name), (int)MaxBytes);
+            if (bytes is null)
             {
                 return null;
             }
-            using FileStream stream = new(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using StreamReader reader = new(stream, Encoding.UTF8);
+            using StreamReader reader = new(new MemoryStream(bytes), Encoding.UTF8);
             return reader.ReadToEnd();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)

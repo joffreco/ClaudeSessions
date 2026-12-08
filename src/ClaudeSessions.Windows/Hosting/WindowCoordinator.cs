@@ -29,6 +29,7 @@ internal sealed class WindowCoordinator : ITabVisibility
 {
     private static readonly TimeSpan SynchronizationPeriod = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ReconnectRedrawDelay = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan WakeDelay = TimeSpan.FromSeconds(1);
     private const int MaxSuggestedFolders = 40;
 
     private readonly WorkspaceService _service;
@@ -38,10 +39,12 @@ internal sealed class WindowCoordinator : ITabVisibility
     private readonly WheelScrollService _wheel;
     private readonly IdleSuspensionService _sleep;
     private readonly OutdatedTabSleep _outdated;
+    private readonly ITabStatePublisher _tabStates;
     private readonly Dictionary<WindowId, SessionWindowView> _views = [];
     private readonly DispatcherTimer _timer;
     private bool _synchronizing;
     private bool _updating;
+    private bool _waking;
 
     /// <summary>Creates the coordinator.</summary>
     /// <param name="service">The use cases.</param>
@@ -51,9 +54,11 @@ internal sealed class WindowCoordinator : ITabVisibility
     /// <param name="wheel">Lines per wheel notch.</param>
     /// <param name="sleep">Picks the idle tabs to put to sleep.</param>
     /// <param name="outdated">Picks the tabs on an older Claude Code to put to sleep.</param>
-    public WindowCoordinator(WorkspaceService service, WslCommandLine commandLine, AppSettings settings, ZoomService zoom, WheelScrollService wheel, IdleSuspensionService sleep, OutdatedTabSleep outdated)
+    /// <param name="tabStates">Where the state of the tabs is published for Conversations.</param>
+    public WindowCoordinator(WorkspaceService service, WslCommandLine commandLine, AppSettings settings, ZoomService zoom, WheelScrollService wheel, IdleSuspensionService sleep, OutdatedTabSleep outdated, ITabStatePublisher tabStates)
     {
         _service = service;
+        _tabStates = tabStates;
         _host = new TerminalHost(commandLine);
         _settings = settings;
         _zoom = zoom;
@@ -128,6 +133,19 @@ internal sealed class WindowCoordinator : ITabVisibility
         _ = UpdateAsync(view);
     }
 
+    /// <summary>Starts the update asked from Conversations, from the first open window, brought to the front to ask its questions.</summary>
+    /// <returns>Done once started, or NoSuchWindow when no window is open.</returns>
+    public WindowOutcome UpdateFromConversations()
+    {
+        if (_views.Values.FirstOrDefault() is not SessionWindowView view)
+        {
+            return WindowOutcome.NoSuchWindow;
+        }
+        view.BringToFront();
+        Update(view);
+        return WindowOutcome.Done;
+    }
+
     private async Task UpdateAsync(SessionWindowView view)
     {
         if (_updating || _service.IsShuttingDown)
@@ -182,7 +200,7 @@ internal sealed class WindowCoordinator : ITabVisibility
                 Inform(view, "La compilation a échoué ; l'app continue avec la version actuelle.\n\n" + build.Tail, MessageBoxImage.Error);
                 return;
             }
-            if (SelfUpdater.StartInstaller(source) is string error)
+            if (SelfUpdater.StartInstaller(source, "ClaudeSessions") is string error)
             {
                 Inform(view, "L'installeur n'a pas démarré ; l'app continue avec la version actuelle.\n\n" + error, MessageBoxImage.Error);
                 return;
@@ -297,6 +315,46 @@ internal sealed class WindowCoordinator : ITabVisibility
         return PromptOutcome.SentToMenu;
     }
 
+    /// <summary>Tells whether an open window holds a tab.</summary>
+    /// <param name="tabId">The tab.</param>
+    /// <returns>True when a window holds it.</returns>
+    public bool HasTab(TabId tabId)
+    {
+        return _views.Values.Any(view => view.Model.FindTab(tabId) is not null);
+    }
+
+    /// <summary>Approves the plan a tab's session shows, asked by Conversations, without showing the tab.</summary>
+    /// <param name="tabId">The tab.</param>
+    /// <param name="autoMode">True for « Yes, and use auto mode », false for « Yes, manually approve edits ».</param>
+    /// <returns>What became of it.</returns>
+    public AnswerOutcome ApprovePlan(TabId tabId, bool autoMode)
+    {
+        SessionWindowView? view = _views.Values.FirstOrDefault(candidate => candidate.Model.FindTab(tabId) is not null);
+        return view?.ApprovePlan(tabId, autoMode) ?? AnswerOutcome.NoSuchTab;
+    }
+
+    /// <summary>Presses a key in a tab's terminal, asked by Conversations, without showing it.</summary>
+    /// <param name="tabId">The tab.</param>
+    /// <param name="key">The key.</param>
+    /// <returns>What became of it.</returns>
+    public PromptOutcome SendKey(TabId tabId, SessionKey key)
+    {
+        SessionWindowView? view = _views.Values.FirstOrDefault(candidate => candidate.Model.FindTab(tabId) is not null);
+        return view?.SendKey(tabId, key) ?? PromptOutcome.NoSuchTab;
+    }
+
+    /// <summary>Takes a tab's session back to before one of the user's messages, asked by Conversations, without showing it.</summary>
+    /// <param name="tabId">The tab.</param>
+    /// <param name="prompt">The text of the message.</param>
+    /// <param name="steps">How far up the menu's list the message sits.</param>
+    /// <param name="mode">What to restore.</param>
+    /// <returns>What became of the rewind.</returns>
+    public Task<RewindOutcome> RewindAsync(TabId tabId, string prompt, int steps, RewindMode mode)
+    {
+        SessionWindowView? view = _views.Values.FirstOrDefault(candidate => candidate.Model.FindTab(tabId) is not null);
+        return view is null ? Task.FromResult(RewindOutcome.NoSuchTab) : view.RewindAsync(tabId, prompt, steps, mode);
+    }
+
     /// <summary>Selects a tab and brings its window to the front, asked by Conversations; a tab asleep wakes.</summary>
     /// <param name="tabId">The tab.</param>
     /// <returns>Done, or NoSuchWindow when no open window holds the tab.</returns>
@@ -334,6 +392,34 @@ internal sealed class WindowCoordinator : ITabVisibility
         {
             view.ShowApprovalRequest(Lifecycle.OnApprovalRequested(tabId, view.IsWatched(tabId)));
         }
+    }
+
+    /// <summary>Records that the user looks at a tab in Conversations, which clears its color everywhere.</summary>
+    /// <param name="tabId">The tab.</param>
+    /// <returns>Done, or NoSuchWindow when no open window holds the tab.</returns>
+    public WindowOutcome MarkSeen(TabId tabId)
+    {
+        SessionWindowView? view = _views.Values.FirstOrDefault(candidate => candidate.Model.FindTab(tabId) is not null);
+        if (view is null)
+        {
+            return WindowOutcome.NoSuchWindow;
+        }
+        view.MarkSeenElsewhere(tabId);
+        return WindowOutcome.Done;
+    }
+
+    /// <summary>
+    /// Publishes the state of every tab of the open windows, as they paint them, so that every Conversations
+    /// paints the same; the file is written only when a state changed.
+    /// </summary>
+    public void PublishTabStates()
+    {
+        Dictionary<TabId, TabState> states = [];
+        foreach (KeyValuePair<TabId, TabState> state in _views.Values.SelectMany(view => view.TabStates))
+        {
+            states[state.Key] = state.Value;
+        }
+        _tabStates.Publish(states);
     }
 
     private async Task FollowRecordAsync(TabId tabId)
@@ -531,6 +617,66 @@ internal sealed class WindowCoordinator : ITabVisibility
         Lifecycle.Resume(tabId);
     }
 
+    /// <summary>
+    /// Starts the session of every tab of the open windows that sleeps or was never shown, without selecting
+    /// it. They start one after the other, so that they do not all load at once; a second call while they
+    /// start does nothing.
+    /// </summary>
+    public void WakeAll()
+    {
+        _ = WakeAllAsync();
+    }
+
+    private async Task WakeAllAsync()
+    {
+        if (_waking)
+        {
+            return;
+        }
+        _waking = true;
+        try
+        {
+            foreach (SessionWindowView view in _views.Values.ToList())
+            {
+                foreach (TabId tabId in view.TabsToWake())
+                {
+                    // The wait leaves time to close the tab or its window, to wake the tab, or to quit.
+                    if (_service.IsShuttingDown || _updating || !_views.ContainsValue(view))
+                    {
+                        break;
+                    }
+                    if (!view.TabsToWake().Contains(tabId))
+                    {
+                        continue;
+                    }
+                    Lifecycle.EnsureRunning(tabId);
+                    await Task.Delay(WakeDelay).ConfigureAwait(true);
+                }
+            }
+        }
+        finally
+        {
+            _waking = false;
+        }
+    }
+
+    /// <summary>Starts the session of one tab asleep or never shown, without selecting it, as WakeAll does.</summary>
+    /// <param name="tabId">The tab.</param>
+    /// <returns>Done, also when its session already runs; NoSuchWindow when no open window holds it.</returns>
+    public WindowOutcome Wake(TabId tabId)
+    {
+        SessionWindowView? view = _views.Values.FirstOrDefault(candidate => candidate.Model.FindTab(tabId) is not null);
+        if (view is null)
+        {
+            return WindowOutcome.NoSuchWindow;
+        }
+        if (!_service.IsShuttingDown && !_updating && view.TabsToWake().Contains(tabId))
+        {
+            Lifecycle.EnsureRunning(tabId);
+        }
+        return WindowOutcome.Done;
+    }
+
     /// <summary>Gives a failed tab a new session in the same directory.</summary>
     /// <param name="tabId">The tab.</param>
     public void RenewSession(TabId tabId)
@@ -694,6 +840,7 @@ internal sealed class WindowCoordinator : ITabVisibility
     {
         _views.Remove(view.Model.Id);
         view.CloseNow();
+        PublishTabStates();
     }
 
     private List<string> SuggestedFolders()

@@ -2,7 +2,8 @@
 # Set up the WSL side of ClaudeSessions: link the tab launcher, the activity probe and the consigne
 # command into ~/.local/bin,
 # link the hook into ~/.claude/hooks and every skill of skill/ into ~/.claude/skills, create
-# ~/.claude/consignes, and register the hook for SessionStart and PermissionRequest in ~/.claude/settings.json
+# ~/.claude/consignes, and register the hook for SessionStart, PermissionRequest and the PreToolUse of
+# AskUserQuestion and ExitPlanMode in ~/.claude/settings.json
 # (a copy of the previous file is kept as settings.json.bak). A status line command already set is wrapped by
 # claude-sessions-statusline, which shows the same and keeps a copy for Conversations; the original command
 # is kept in ~/.claude/session-status/command. Running it again changes nothing.
@@ -25,17 +26,33 @@ ln -sfn "$here/claude-sessions-statusline" "$HOME/.local/bin/claude-sessions-sta
 for skill in "$repo"/skill/*/; do ln -sfn "${skill%/}" "$HOME/.claude/skills/$(basename "$skill")"; done
 
 [ -f "$settings" ] || echo '{}' > "$settings"
-for event in SessionStart PermissionRequest; do
-  if jq -e --arg e "$event" --arg c "$command" '[.hooks[$e][]?.hooks[]?.command] | index($c)' "$settings" > /dev/null; then
-    echo "hook already registered for $event in $settings"
+# Each entry is an event, with after a colon the matcher of its tools: PreToolUse only for the tools that wait
+# for the user's answer in the terminal, a question of Claude or a plan to approve.
+for entry in SessionStart PermissionRequest 'PreToolUse:AskUserQuestion|ExitPlanMode'; do
+  event=${entry%%:*}
+  matcher=""
+  [[ "$entry" == *:* ]] && matcher=${entry#*:}
+  if jq -e --arg e "$event" --arg m "$matcher" --arg c "$command" '[.hooks[$e][]? | select((.matcher // "") == $m) | .hooks[]?.command] | index($c)' "$settings" > /dev/null; then
+    echo "hook already registered for $entry in $settings"
   else
     cp "$settings" "$settings.bak"
     tmp=$(mktemp "$settings.XXXXXX")
-    jq --arg e "$event" --arg c "$command" '.hooks[$e] += [{hooks: [{type: "command", command: $c, timeout: 10}]}]' "$settings" > "$tmp"
+    timeout=10
+    [ "$event" = "PermissionRequest" ] && timeout=3600
+    jq --arg e "$event" --arg m "$matcher" --arg c "$command" --argjson t "$timeout" \
+      '.hooks[$e] += [(if $m == "" then {} else {matcher: $m} end) + {hooks: [{type: "command", command: $c, timeout: $t}]}]' "$settings" > "$tmp"
     mv -f "$tmp" "$settings"
-    echo "hook registered for $event in $settings (previous file: $settings.bak)"
+    echo "hook registered for $entry in $settings (previous file: $settings.bak)"
   fi
 done
+# The PermissionRequest hook waits for an answer from Conversations: an older registration's 10 seconds would cut it.
+if jq -e --arg c "$command" '[.hooks.PermissionRequest[]?.hooks[]? | select(.command == $c and (.timeout // 0) < 3600)] | length > 0' "$settings" > /dev/null; then
+  cp "$settings" "$settings.bak"
+  tmp=$(mktemp "$settings.XXXXXX")
+  jq --arg c "$command" '(.hooks.PermissionRequest[]?.hooks[]? | select(.command == $c) | .timeout) = 3600' "$settings" > "$tmp"
+  mv -f "$tmp" "$settings"
+  echo "PermissionRequest hook given an hour in $settings (previous file: $settings.bak)"
+fi
 wrapper='bash "$HOME/.local/bin/claude-sessions-statusline"'
 current=$(jq -r '.statusLine.command // empty' "$settings")
 if [ "$current" = "$wrapper" ]; then

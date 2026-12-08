@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ClaudeSessions.Adapters.Dto;
+using ClaudeSessions.Adapters.Files;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Interfaces;
 
@@ -17,12 +18,15 @@ public sealed class HookFileTabSessionSource : ITabSessionSource
     public const long MaxRecordBytes = 16 * 1024;
 
     private readonly string _directory;
+    private readonly IFileAccess _files;
 
     /// <summary>Creates the source.</summary>
     /// <param name="directory">Folder of the records, as Windows sees it.</param>
-    public HookFileTabSessionSource(string directory)
+    /// <param name="files">Where the records are read; the files of this computer by default.</param>
+    public HookFileTabSessionSource(string directory, IFileAccess? files = null)
     {
         _directory = directory;
+        _files = files ?? LocalFileAccess.Instance;
     }
 
     /// <inheritdoc />
@@ -36,7 +40,7 @@ public sealed class HookFileTabSessionSource : ITabSessionSource
     {
         try
         {
-            File.Delete(RecordPath(tabId));
+            _files.Delete(RecordPath(tabId));
         }
         catch (IOException)
         {
@@ -50,12 +54,11 @@ public sealed class HookFileTabSessionSource : ITabSessionSource
     {
         try
         {
-            FileInfo file = new(RecordPath(tabId));
-            if (!file.Exists || file.Length > MaxRecordBytes)
+            if (_files.ReadSmall(RecordPath(tabId), (int)MaxRecordBytes) is not byte[] bytes)
             {
                 return null;
             }
-            HookRecordDocument? record = JsonSerializer.Deserialize<HookRecordDocument>(File.ReadAllText(file.FullName));
+            HookRecordDocument? record = JsonSerializer.Deserialize<HookRecordDocument>(bytes);
             return Validate(record, tabId);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)

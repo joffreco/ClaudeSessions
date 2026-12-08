@@ -35,6 +35,8 @@ internal static partial class ConversationMapper
                 TranscriptLineParser.Assistant => Reply(record, replies, results, shown),
                 TranscriptLineParser.User => FromUser(record),
                 TranscriptLineParser.System => FromSystem(record),
+                // A message typed while Claude works is recorded as a queued_command attachment, not a user line.
+                _ when record.AttachmentType == TranscriptLineParser.QueuedCommand && !record.IsSidechain && record.Text is { Length: > 0 } queued => Classify(record.Timestamp, queued),
                 _ => null,
             };
             if (entry is not null)

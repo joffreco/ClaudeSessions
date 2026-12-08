@@ -1,9 +1,13 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 using ClaudeSessions.Adapters;
 using ClaudeSessions.Adapters.Transcripts;
 using ClaudeSessions.Conversations.Views;
 using ClaudeSessions.Core.Transcripts.Application;
+using Microsoft.Win32;
 
 namespace ClaudeSessions.Conversations.Hosting;
 
@@ -48,6 +52,7 @@ internal sealed class App : Application
     {
         base.OnStartup(e);
         Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri(FluentTheme) });
+        ApplyPalette(IsDark());
         AppSettings settings = AppSettingsFile.Load(AppPaths.SettingsFile, WslDefaultDistribution.Read());
         ConversationTabs tabs = new(
             new WorkspaceConversationTabSource(AppPaths.WorkspaceFile),
@@ -57,13 +62,37 @@ internal sealed class App : Application
             new JsonlTranscriptSource(settings.ProjectsDirectory),
             new SessionCommandPipe(),
             new StatusLineFiles(settings.StatusLinesDirectory),
+            new TabStateFile(AppPaths.TabStatesFile),
+            new PermissionPromptFiles(AppPaths.SessionRecordsFolder),
             settings.WindowsPathOf,
             new ZoomFile(AppPaths.ConversationsPreferencesFile),
-            settings.SessionImagesFolder);
+            settings.SessionImagesFolder,
+            settings);
+        window.SetResourceReference(Control.BackgroundProperty, "ApplicationBackgroundBrush");
+        window.SetResourceReference(Control.ForegroundProperty, "TextFillColorPrimaryBrush");
         MainWindow = window;
         window.Show();
         _gate.ListenForActivation(() => Dispatcher.BeginInvoke(() => Activate(window)));
         await window.StartAsync().ConfigureAwait(true);
+    }
+
+    // The palette's colors take precedence over the Fluent theme's, being in the application's own resources.
+    private void ApplyPalette(bool dark)
+    {
+        foreach (KeyValuePair<string, uint> entry in Palette.Of(dark))
+        {
+            uint argb = entry.Value;
+            SolidColorBrush brush = new(Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb));
+            brush.Freeze();
+            Resources[entry.Key] = brush;
+        }
+    }
+
+    // The app mode of Windows, which the Fluent theme follows too; dark when it cannot be read.
+    private static bool IsDark()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+        return key?.GetValue("AppsUseLightTheme") is not int light || light == 0;
     }
 
     private static void Activate(Window window)

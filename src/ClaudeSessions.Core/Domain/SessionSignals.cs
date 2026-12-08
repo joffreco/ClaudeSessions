@@ -83,7 +83,7 @@ public sealed class SessionSignals
     /// <returns>True when it does.</returns>
     public bool AsksApproval(TabId tabId)
     {
-        return _attention.AsksApproval(tabId);
+        return _attention.AttentionOf(tabId) == TabAttention.Approval;
     }
 
     /// <summary>What a tab expects from the user.</summary>

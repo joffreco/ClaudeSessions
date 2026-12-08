@@ -6,10 +6,10 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace ClaudeSessions.Windows.Hosting;
+namespace ClaudeSessions.Adapters;
 
 /// <summary>Runs one command in WSL through wsl.exe and collects its output.</summary>
-internal static class WslProcessRunner
+public static class WslProcessRunner
 {
     private const int TailLines = 25;
 

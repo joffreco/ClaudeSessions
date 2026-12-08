@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using ClaudeSessions.Adapters.Files;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Transcripts.Domain;
 using ClaudeSessions.Core.Transcripts.Interfaces;
@@ -28,27 +29,67 @@ public sealed class JsonlTranscriptSource : ITranscriptSource
     private const string Extension = ".jsonl";
 
     private readonly string _projectsDirectory;
+    private readonly IFileAccess _files;
     private readonly Dictionary<SessionId, Cached> _full = [];
     private readonly Dictionary<SessionId, Cached> _recent = [];
     private readonly object _gate = new();
+    private readonly Dictionary<SessionId, SessionId> _continuations = [];
+
+    // Most sessions followed from one to the next, against a loop.
+    private const int MaxContinuations = 16;
+
+    // Enough of the end of a transcript to hold its last line when it is a continued-in one.
+    private const int ContinuedProbeBytes = 4096;
+
+    // The session named by a continued-in line at the end of a transcript, read from its last bytes only.
+    private SessionId? EndsContinued(SessionId session)
+    {
+        if (Find(session) is not string path || _files.Read(path, -ContinuedProbeBytes, ContinuedProbeBytes) is not { Data.Length: > 0 } end)
+        {
+            return null;
+        }
+        ReadOnlySpan<byte> bytes = end.Data.AsSpan().TrimEnd("\r\n"u8);
+        ReadOnlyMemory<byte> last = end.Data.AsMemory((bytes.LastIndexOf((byte)'\n') + 1)..bytes.Length);
+        return SessionId.TryParse(TranscriptLineParser.ContinuedIn(last), out SessionId next) ? next : null;
+    }
+
+    // The session a recorded one was last seen to continue in, followed to the end.
+    private SessionId Continued(SessionId session)
+    {
+        for (int hop = 0; hop < MaxContinuations && _continuations.TryGetValue(session, out SessionId next); hop++)
+        {
+            session = next;
+        }
+        return session;
+    }
 
     /// <summary>Creates the source.</summary>
     /// <param name="projectsDirectory">The ~/.claude/projects folder, as Windows sees it.</param>
-    public JsonlTranscriptSource(string projectsDirectory)
+    /// <param name="files">Where the transcripts are read; the files of this computer by default.</param>
+    /// <param name="snapshots">
+    /// Where what was read is kept between starts, for a device reading through the bridge; none by default. With
+    /// it, only the session last read stays in memory, the others being kept in their snapshot, and the end of a
+    /// transcript is not read when its snapshot will give the whole at once.
+    /// </param>
+    public JsonlTranscriptSource(string projectsDirectory, IFileAccess? files = null, TranscriptSnapshots? snapshots = null)
     {
         _projectsDirectory = projectsDirectory;
+        _files = files ?? LocalFileAccess.Instance;
+        _snapshots = snapshots;
     }
+
+    private readonly TranscriptSnapshots? _snapshots;
 
     /// <inheritdoc />
     public Task<Conversation?> ReadAsync(SessionId session)
     {
-        return Task.Run(() => Read(session, _full, path => new TranscriptLog(path), FullConversation));
+        return Task.Run(() => Read(session, _full, path => new TranscriptLog(_files, path, snapshots: _snapshots), FullConversation, skipWhenSnapshot: false));
     }
 
     /// <inheritdoc />
     public Task<Conversation?> ReadRecentAsync(SessionId session)
     {
-        return Task.Run(() => Read(session, _recent, path => new TranscriptLog(path, RecentBytes, RecentRecords), RecentConversation));
+        return Task.Run(() => Read(session, _recent, path => new TranscriptLog(_files, path, RecentBytes, RecentRecords), RecentConversation, skipWhenSnapshot: true));
     }
 
     private static Conversation FullConversation(SessionId session, TranscriptLog log)
@@ -63,13 +104,38 @@ public sealed class JsonlTranscriptSource : ITranscriptSource
         return new Conversation(session, ConversationMapper.Map(main, log.Records), [], log.LastWrite);
     }
 
-    private Conversation? Read(SessionId session, Dictionary<SessionId, Cached> cache, Func<string, TranscriptLog> open, Func<SessionId, TranscriptLog, Conversation> map)
+    private Conversation? Read(SessionId session, Dictionary<SessionId, Cached> cache, Func<string, TranscriptLog> open, Func<SessionId, TranscriptLog, Conversation> map, bool skipWhenSnapshot)
     {
         lock (_gate)
         {
             try
             {
+                session = Continued(session);
+                // Before a first whole read, the end of the file tells whether the session went on elsewhere: an
+                // old transcript of tens of megabytes is then never read at all.
+                for (int hop = 0; !cache.ContainsKey(session) && hop < MaxContinuations && EndsContinued(session) is SessionId moved && moved != session; hop++)
+                {
+                    _continuations[session] = moved;
+                    session = moved;
+                }
+                if (_snapshots is not null)
+                {
+                    if (skipWhenSnapshot && !cache.ContainsKey(session) && Find(session) is string path && _snapshots.Has(path))
+                    {
+                        return null;
+                    }
+                    Release(cache, session);
+                }
                 Cached? cached = Log(session, cache, open);
+                // A session carried on in a new one, as an automatic compaction does, ends with a continued-in
+                // line: the new one is read instead, and the old one, no longer written, leaves the memory.
+                for (int hop = 0; cached?.Log.ContinuedIn is SessionId next && next != session && hop < MaxContinuations; hop++)
+                {
+                    _continuations[session] = next;
+                    cache.Remove(session);
+                    session = next;
+                    cached = Log(session, cache, open);
+                }
                 if (cached is null)
                 {
                     return null;
@@ -89,6 +155,16 @@ public sealed class JsonlTranscriptSource : ITranscriptSource
             {
                 return null;
             }
+        }
+    }
+
+    // Only the session read now stays in memory: the others are written to their snapshot and dropped.
+    private static void Release(Dictionary<SessionId, Cached> cache, SessionId kept)
+    {
+        foreach (SessionId other in cache.Keys.Where(key => key != kept).ToList())
+        {
+            cache[other].Log.Persist();
+            cache.Remove(other);
         }
     }
 
@@ -122,20 +198,7 @@ public sealed class JsonlTranscriptSource : ITranscriptSource
     // session id alone does not say which folder holds it.
     private string? Find(SessionId session)
     {
-        if (!Directory.Exists(_projectsDirectory))
-        {
-            return null;
-        }
-        string name = session + Extension;
-        foreach (string project in Directory.EnumerateDirectories(_projectsDirectory))
-        {
-            string candidate = Path.Combine(project, name);
-            if (File.Exists(candidate))
-            {
-                return candidate;
-            }
-        }
-        return null;
+        return _files.Find(_projectsDirectory, session + Extension);
     }
 
     private sealed class Cached(TranscriptLog log)

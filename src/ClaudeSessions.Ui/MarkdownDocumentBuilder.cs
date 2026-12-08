@@ -8,7 +8,11 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using ClaudeSessions.Adapters.Consignes.Markdown;
+using MarkdownTableRow = ClaudeSessions.Adapters.Consignes.Markdown.TableRow;
 using WpfList = System.Windows.Documents.List;
+using WpfTable = System.Windows.Documents.Table;
+using WpfTableCell = System.Windows.Documents.TableCell;
+using WpfTableRow = System.Windows.Documents.TableRow;
 using WpfListItem = System.Windows.Documents.ListItem;
 
 namespace ClaudeSessions.Ui;
@@ -120,6 +124,7 @@ public sealed class MarkdownDocumentBuilder
             ListBlock list => ListOf(list),
             QuoteBlock quote => QuoteOf(quote),
             ResultFieldBlock field => ResultFieldOf(field),
+            TableBlock table => TableOf(table),
             _ => new BlockUIContainer(new Separator { Margin = new Thickness(0, 8, 0, 8) }),
         };
     }
@@ -127,7 +132,7 @@ public sealed class MarkdownDocumentBuilder
     private static Paragraph HeadingOf(HeadingBlock heading)
     {
         Paragraph paragraph = ParagraphOf(heading.Inlines);
-        paragraph.FontSize = heading.Level switch { 1 => 22, 2 => 18, _ => 15 };
+        paragraph.FontSize = heading.Level switch { 1 => 18, 2 => 16, _ => 15 };
         paragraph.FontWeight = FontWeights.SemiBold;
         paragraph.Margin = new Thickness(0, 16, 0, 6);
         return paragraph;
@@ -138,6 +143,51 @@ public sealed class MarkdownDocumentBuilder
         FoldableSection foldable = new(section, HeadingOf(section.Heading), BlocksOf(section.Blocks), folding);
         _sections.Add(foldable);
         return foldable.Drawn;
+    }
+
+    // Columns share the width in proportion to their longest text, within bounds, so that a column of numbers
+    // stays narrow and a column of sentences wraps its text instead of overflowing.
+    private static WpfTable TableOf(TableBlock table)
+    {
+        WpfTable drawn = new() { CellSpacing = 0, BorderThickness = new Thickness(1, 1, 0, 0), Margin = new Thickness(0, 4, 0, 12) };
+        drawn.SetResourceReference(Block.BorderBrushProperty, "CardStrokeColorDefaultBrush");
+        for (int column = 0; column < table.Alignments.Count; column++)
+        {
+            int longest = table.Rows.Max(row => row.Cells[column].Inlines.Sum(inline => inline.Text.Length));
+            drawn.Columns.Add(new TableColumn { Width = new GridLength(Math.Clamp(longest, 4, 40), GridUnitType.Star) });
+        }
+        TableRowGroup group = new();
+        foreach (MarkdownTableRow row in table.Rows)
+        {
+            group.Rows.Add(RowOf(row, table.Alignments));
+        }
+        drawn.RowGroups.Add(group);
+        return drawn;
+    }
+
+    private static WpfTableRow RowOf(MarkdownTableRow row, IReadOnlyList<TableAlignment> alignments)
+    {
+        WpfTableRow drawn = new();
+        if (row.IsHeader)
+        {
+            drawn.FontWeight = FontWeights.SemiBold;
+            drawn.SetResourceReference(TextElement.BackgroundProperty, "CardBackgroundFillColorDefaultBrush");
+        }
+        for (int column = 0; column < row.Cells.Count; column++)
+        {
+            Paragraph text = ParagraphOf(row.Cells[column].Inlines);
+            text.Margin = new Thickness(0);
+            text.TextAlignment = alignments[column] switch
+            {
+                TableAlignment.Center => TextAlignment.Center,
+                TableAlignment.Right => TextAlignment.Right,
+                _ => TextAlignment.Left,
+            };
+            WpfTableCell cell = new(text) { BorderThickness = new Thickness(0, 0, 1, 1), Padding = new Thickness(8, 4, 8, 4) };
+            cell.SetResourceReference(WpfTableCell.BorderBrushProperty, "CardStrokeColorDefaultBrush");
+            drawn.Cells.Add(cell);
+        }
+        return drawn;
     }
 
     private static Paragraph ParagraphOf(IReadOnlyList<MarkdownInline> inlines)

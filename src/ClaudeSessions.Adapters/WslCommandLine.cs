@@ -58,12 +58,13 @@ public sealed class WslCommandLine
         return [.. InRepository(source), "bash", "-lc", Script, "check", since];
     }
 
-    /// <summary>Builds the arguments of wsl.exe that publish the app from the repository.</summary>
+    /// <summary>Builds the arguments of wsl.exe that publish the apps, or Conversations alone, from the repository.</summary>
     /// <param name="source">The repository the app was installed from.</param>
+    /// <param name="conversationsOnly">True to publish Conversations alone (publish.sh --conversations).</param>
     /// <returns>The arguments, one per entry, for a process start that quotes them itself.</returns>
-    public static string[] PublishArguments(InstallSource source)
+    public static string[] PublishArguments(InstallSource source, bool conversationsOnly = false)
     {
-        return [.. InRepository(source), "bash", "-lc", "./publish.sh"];
+        return [.. InRepository(source), "bash", "-lc", conversationsOnly ? "./publish.sh --conversations" : "./publish.sh"];
     }
 
     private string[] Distribution()

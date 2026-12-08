@@ -90,7 +90,7 @@ internal static class EntryView
         return new TextBlock { Text = text, FontSize = 11, Margin = new Thickness(0, 2, 0, 2) }.Paint(TextBlock.ForegroundProperty, Palette.Tertiary);
     }
 
-    // A reply: its text written between tool calls is a progress update, drawn discreet; in the final response,
+    // A reply: its text written between tool calls is a progress update, drawn smaller; in the final response,
     // the text after the last tool call is set apart, with the time the transcript gives it.
     private static StackPanel Reply(AssistantMessage reply, bool final)
     {
@@ -147,13 +147,14 @@ internal static class EntryView
         return answer;
     }
 
-    // A progress update, written between two tool calls: smaller and in secondary color.
+    // A progress update, written between two tool calls: smaller, in the color of the answers, so that a text shown
+    // as the last reply keeps its color once another reply follows it.
     private static StackPanel ProgressUpdate(string text)
     {
         StackPanel panel = MarkdownView.Of(text);
         panel.Margin = new Thickness(0, 2, 0, 2);
         TextElement.SetFontSize(panel, Palette.CodeSize);
-        return panel.Paint(TextElement.ForegroundProperty, Palette.Secondary);
+        return panel.Paint(TextElement.ForegroundProperty, Palette.Text);
     }
 
     // The reasoning, shown in full: a label, then its Markdown in secondary color behind a rule on the left.

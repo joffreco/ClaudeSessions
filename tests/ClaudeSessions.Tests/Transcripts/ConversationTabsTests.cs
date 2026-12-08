@@ -43,9 +43,28 @@ public sealed class ConversationTabsTests
 
         Assert.NotNull(tabs);
         Assert.Equal(
-            [new ConversationTab(Tab(TabA), "Chorale", "/home/joff/Projets/Chorale", Session(SessionA), WindowOf(Window1), 1),
-             new ConversationTab(Tab(TabC), "ecole", "/home/joff/Projets/ecole", Session(SessionC), WindowOf(Window3), 2)],
+            [new ConversationTab(Tab(TabA), "Chorale", "/home/joff/Projets/Chorale", Session(SessionA), WindowOf(Window1), 1, null),
+             new ConversationTab(Tab(TabC), "ecole", "/home/joff/Projets/ecole", Session(SessionC), WindowOf(Window3), 2, null)],
             tabs);
+    }
+
+    /// <summary>A window's name comes with each of its tabs, cleaned; a missing or non-text name gives none.</summary>
+    [Fact]
+    public void Reads_the_name_of_each_window()
+    {
+        using TempFolder folder = new();
+        string file = folder.Write("workspace.json", $$"""
+            {"version":1,"windows":[
+              {"id":"{{Window1}}","status":"Open","name":"  Safety\nplan ","tabs":[{"id":"{{TabA}}","cwd":"/a","sessionId":"{{SessionA}}","title":"a"}]},
+              {"id":"{{Window2}}","status":"Open","name":42,"tabs":[{"id":"{{TabB}}","cwd":"/b","sessionId":"{{SessionB}}","title":"b"}]},
+              {"id":"{{Window3}}","status":"Open","tabs":[{"id":"{{TabC}}","cwd":"/c","sessionId":"{{SessionC}}","title":"c"}]}
+            ],"closedTabs":[]}
+            """);
+
+        IReadOnlyList<ConversationTab>? tabs = new WorkspaceConversationTabSource(file).Read();
+
+        Assert.NotNull(tabs);
+        Assert.Equal<string?[]>(["Safety plan", null, null], [tabs[0].WindowName, tabs[1].WindowName, tabs[2].WindowName]);
     }
 
     /// <summary>A missing or broken file gives null and is left in place, unlike the store of the app.</summary>
@@ -70,8 +89,8 @@ public sealed class ConversationTabsTests
         sessions.Answer(Tab(TabC), null);
         ConversationTabs tabs = new(
             new StubTabSource([
-                new ConversationTab(Tab(TabA), "a", "/a", Session(SessionA), WindowOf(Window1), 1),
-                new ConversationTab(Tab(TabC), "c", "/c", Session(SessionC), WindowOf(Window1), 1)]),
+                new ConversationTab(Tab(TabA), "a", "/a", Session(SessionA), WindowOf(Window1), 1, null),
+                new ConversationTab(Tab(TabC), "c", "/c", Session(SessionC), WindowOf(Window1), 1, null)]),
             sessions);
 
         IReadOnlyList<ConversationTab>? read = await tabs.ReadAsync();

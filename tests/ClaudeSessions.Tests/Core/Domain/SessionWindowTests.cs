@@ -270,5 +270,36 @@ public sealed class SessionWindowTests
         Assert.False(moved);
     }
 
-    // category N/A: malicious — the window only holds ids and tabs built by the application.
+    /// <summary>A window is named with the name cleaned.</summary>
+    [Fact]
+    public void Renames_the_window_with_the_name_cleaned()
+    {
+        SessionWindow window = TestData.Window(WindowStatus.Open, TestData.Tab());
+
+        window.Rename("  Safety plan ");
+
+        Assert.Equal("Safety plan", window.Name);
+    }
+
+    /// <summary>An empty name takes the name away, back to « Fenêtre N ».</summary>
+    [Fact]
+    public void Unnames_the_window_with_an_empty_name()
+    {
+        SessionWindow window = new(new WindowId(System.Guid.NewGuid()), WindowStatus.Open, WindowBounds.Default, [TestData.Tab()], null, "Safety plan");
+
+        window.Rename(" ");
+
+        Assert.Null(window.Name);
+    }
+
+    /// <summary>A name read back from the saved workspace is cleaned as a typed one.</summary>
+    [Fact]
+    public void Cleans_the_name_it_is_created_with()
+    {
+        SessionWindow window = new(new WindowId(System.Guid.NewGuid()), WindowStatus.Open, WindowBounds.Default, [TestData.Tab()], null, " widget\nmaster ");
+
+        Assert.Equal("widget master", window.Name);
+    }
+
+    // category N/A: malicious — the window only holds ids and tabs built by the application; its name is cleaned by WindowName, tested there.
 }

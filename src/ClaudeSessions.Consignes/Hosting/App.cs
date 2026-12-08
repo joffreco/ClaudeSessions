@@ -27,7 +27,7 @@ internal sealed class App : Application
     {
         if (LaunchCheck.IsRequested(args))
         {
-            return InstallCheck.Run();
+            return InstallCheck.Run(AppContext.BaseDirectory, Console.Error);
         }
         SingleInstanceGate? gate = SingleInstanceGate.TryAcquire(SingleInstanceGate.Consignes);
         if (gate is null)

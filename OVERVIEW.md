@@ -32,7 +32,7 @@
 - Sync: hook records read every 30 s and on window close or quit, waiting at most 2 s (README.md, src/ClaudeSessions.Core/Application/SessionSynchronizer.cs)
 
 ## Data
-- workspace.json: windows, tabs and closed tabs in %LOCALAPPDATA%\ClaudeSessions; unreadable file set aside as workspace.json.bad (README.md)
+- workspace.json: windows (with an optional name), tabs and closed tabs in %LOCALAPPDATA%\ClaudeSessions; unreadable file set aside as workspace.json.bad (README.md)
 - settings.json: WSL executable, distro, WSL home, launcher path, default cwd, font family and size (README.md, src/ClaudeSessions.Adapters/AppSettings.cs)
 - preferences.json: zoom and lines per wheel notch, absent when neither is set (README.md)
 - Hook records: ~/.claude/session-tabs/<tab_id>.json, one per started tab (README.md)
@@ -42,12 +42,12 @@
 - Claude Code: hook registered for SessionStart in ~/.claude/settings.json by wsl/setup.sh, previous file kept as .bak (README.md, wsl/setup.sh)
 
 ## Build and run
-- Publish: ./publish.sh from WSL downloads the terminal control (pinned, SHA-512 checked) into vendor/terminal and publishes win-x64 into publish/ (README.md, publish.sh)
+- Publish: ./publish.sh from WSL downloads the terminal control (pinned, SHA-512 checked) into vendor/terminal and publishes win-x64 into publish/, Conversations into publish/Conversations/; --conversations publishes it alone (README.md, publish.sh)
 - Tests: dotnet test tests/ClaudeSessions.Tests; format check with dotnet format --verify-no-changes (README.md)
 - Prerequisites: Windows 10 1809+ x64, Desktop Runtime 10; in WSL .NET 10 SDK, curl, openssl, unzip, jq, claude on PATH (README.md)
 
 ## Deploy
-- Install: install.ps1 copies publish/ to %LOCALAPPDATA%\Programs\ClaudeSessions and adds Start menu and startup shortcuts; -NoStartup skips the latter (README.md, install.ps1)
+- Install: install.ps1 copies publish/ to %LOCALAPPDATA%\Programs\ClaudeSessions and adds Start menu and startup shortcuts; -NoStartup skips the latter; -ConversationsOnly replaces the Conversations subfolder alone (README.md, install.ps1)
 
 ## Related repos
 - claude-tabs, hottabs: other tools of the owner around Claude Code sessions and tabs; not referenced in this repo (map.md of joff-ecosystem)

@@ -15,6 +15,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using ClaudeSessions.Adapters;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Transcripts.Application;
 using ClaudeSessions.Core.Transcripts.Domain;
@@ -372,12 +373,12 @@ public sealed class MainView : UserControl
         flyout.Items.Add(new Separator());
         if (OperatingSystem.IsWindows())
         {
-            flyout.Items.Add(MenuEntry("Ouvrir ClaudeSessions", true, () => Launch(Path.Combine(AppContext.BaseDirectory, "ClaudeSessions.exe"))));
+            flyout.Items.Add(MenuEntry("Ouvrir ClaudeSessions", true, () => Launch(AppPaths.ClaudeSessionsExecutable)));
         }
         flyout.Items.Add(MenuEntry("Réveiller les sessions de ClaudeSessions", true, () => _ = RunWindowCommandAsync(services => services.Commands.WakeAllAsync())));
         if (OperatingSystem.IsWindows())
         {
-            flyout.Items.Add(MenuEntry("Consignes", true, () => Launch(Path.Combine(AppContext.BaseDirectory, "Consignes.exe"))));
+            flyout.Items.Add(MenuEntry("Consignes", true, () => Launch(AppPaths.ConsignesExecutable)));
         }
         flyout.Items.Add(new Separator());
         flyout.Items.Add(MenuEntry("Vérifier les mises à jour", true, () => _ = UpdateAsync()));
@@ -408,11 +409,13 @@ public sealed class MainView : UserControl
         }
     }
 
+    // Started in the installation folder, never in Conversations' own: a process standing in it would keep
+    // Conversations from being replaced.
     private void Launch(string executable)
     {
         try
         {
-            using System.Diagnostics.Process? process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(executable) { UseShellExecute = true });
+            using System.Diagnostics.Process? process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(executable) { UseShellExecute = true, WorkingDirectory = AppPaths.InstallFolder });
         }
         catch (System.ComponentModel.Win32Exception exception)
         {
@@ -500,8 +503,9 @@ public sealed class MainView : UserControl
             {
                 _current[tab.Id] = tab;
             }
-            string shape = string.Join("\n", tabs.Select(tab => $"{tab.Id}|{tab.Title}|{tab.Cwd}|{tab.Window}"));
-            if (shape != _shape)
+            string shape = string.Join("\n", tabs.Select(tab => $"{tab.Id}|{tab.Title}|{tab.Cwd}|{tab.Window}|{tab.WindowName}"));
+            // A rebuild would take away the field of a window being renamed: it waits for the rename to end.
+            if (shape != _shape && !IsRenaming())
             {
                 _shape = shape;
                 RebuildList(tabs);
@@ -530,7 +534,7 @@ public sealed class MainView : UserControl
         {
             WindowId windowId = window.First().WindowId;
             Grid header = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(8, 12, 0, 4) };
-            header.Children.Add(new TextBlock { Text = $"Fenêtre {window.Key}", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+            header.Children.Add(new WindowHeader(window.Key, window.First().WindowName, typed => _ = RenameWindowAsync(windowId, typed), () => _ = AfterRenameAsync()));
             Button add = new() { Content = "+", FontSize = 14, Padding = new Thickness(10, 0, 10, 2) };
             ToolTip.SetTip(add, "Nouvel onglet dans cette fenêtre");
             add.Click += async (_, _) => await RunWindowCommandAsync(services => services.Commands.OpenTabAsync(windowId)).ConfigureAwait(true);
@@ -1225,6 +1229,28 @@ public sealed class MainView : UserControl
             }
             await Task.Delay(FollowDelay).ConfigureAwait(true);
         }
+    }
+
+    // Sends the name typed, then shows the list again with it, whatever came of it.
+    private async Task RenameWindowAsync(WindowId windowId, string typed)
+    {
+        if (_services is ConversationServices services)
+        {
+            _status.Text = Wording.Window(await services.Commands.RenameWindowAsync(windowId, typed).ConfigureAwait(true));
+        }
+        await AfterRenameAsync().ConfigureAwait(true);
+    }
+
+    // The list is rebuilt even when nothing changed, so that the header shows its name again.
+    private async Task AfterRenameAsync()
+    {
+        _shape = "";
+        await RefreshTabsAsync().ConfigureAwait(true);
+    }
+
+    private bool IsRenaming()
+    {
+        return _tabList.Children.OfType<Grid>().SelectMany(header => header.Children.OfType<WindowHeader>()).Any(header => header.IsEditing);
     }
 
     private async Task RunWindowCommandAsync(Func<ConversationServices, Task<WindowOutcome>> command)

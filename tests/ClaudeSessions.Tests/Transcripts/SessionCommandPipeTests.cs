@@ -49,6 +49,50 @@ public sealed class SessionCommandPipeTests
         Assert.Equal(["window", "tab " + Window, "show " + Tab, "update", "wake"], received.Calls);
     }
 
+    /// <summary>A window's name reaches ClaudeSessions whole, line breaks and quotes included, and its outcome comes back.</summary>
+    [Fact]
+    public async Task Renames_a_window()
+    {
+        string name = PipeName();
+        RecordingCommands received = new() { Opening = WindowOutcome.NoSuchWindow };
+        using SessionCommandPipe server = new(name);
+        server.Listen(received);
+
+        WindowOutcome outcome = await new SessionCommandPipe(name).RenameWindowAsync(Window, "Safety \"plan\"\n« été »");
+
+        Assert.Equal(WindowOutcome.NoSuchWindow, outcome);
+        Assert.Equal(["rename " + Window + " Safety \"plan\"\n« été »"], received.Calls);
+    }
+
+    /// <summary>A rename without a name asks to take the name away.</summary>
+    [Fact]
+    public async Task Takes_a_window_name_away()
+    {
+        string name = PipeName();
+        RecordingCommands received = new();
+        using SessionCommandPipe server = new(name);
+        server.Listen(received);
+
+        WindowOutcome outcome = await new SessionCommandPipe(name).RenameWindowAsync(Window, null);
+
+        Assert.Equal(WindowOutcome.Done, outcome);
+        Assert.Equal(["rename " + Window + " (none)"], received.Calls);
+    }
+
+    /// <summary>A rename whose window id is not one, or is missing, is left unanswered and carries nothing out.</summary>
+    [Theory]
+    [InlineData("""{"command":"rename","windowId":"../../etc","text":"x"}""")]
+    [InlineData("""{"command":"rename","text":"x"}""")]
+    public async Task Leaves_a_rename_of_no_window_unanswered(string line)
+    {
+        RecordingCommands received = new();
+
+        string? answer = await SessionCommandProtocol.AnswerAsync(line, received);
+
+        Assert.Null(answer);
+        Assert.Empty(received.Calls);
+    }
+
     /// <summary>A rewind carries the message, how far up it sits and what to restore, and its outcome comes back.</summary>
     [Fact]
     public async Task Rewinds_a_session()
@@ -155,6 +199,7 @@ public sealed class SessionCommandPipeTests
         Assert.Equal(RewindOutcome.Unreachable, await client.RewindAsync(Tab, "personne", 1, RewindMode.Conversation));
         Assert.Equal(PromptOutcome.Unreachable, await client.SendKeyAsync(Tab, SessionKey.Escape));
         Assert.Equal(WindowOutcome.Unreachable, await client.MarkSeenAsync(Tab));
+        Assert.Equal(WindowOutcome.Unreachable, await client.RenameWindowAsync(Window, "personne"));
     }
 
     private static string PipeName()
@@ -191,6 +236,12 @@ public sealed class SessionCommandPipeTests
         public Task<WindowOutcome> OpenTabAsync(WindowId windowId)
         {
             Calls.Add($"tab {windowId}");
+            return Task.FromResult(Opening);
+        }
+
+        public Task<WindowOutcome> RenameWindowAsync(WindowId windowId, string? name)
+        {
+            Calls.Add($"rename {windowId} {name ?? "(none)"}");
             return Task.FromResult(Opening);
         }
 

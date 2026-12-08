@@ -32,7 +32,7 @@ internal sealed class App : Application
     {
         if (LaunchCheck.IsRequested(args))
         {
-            return 0;
+            return InstallCheck.Run(AppContext.BaseDirectory, Console.Error);
         }
         SingleInstanceGate? gate = SingleInstanceGate.TryAcquire(SingleInstanceGate.Conversations);
         if (gate is null)

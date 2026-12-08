@@ -385,6 +385,63 @@ public sealed class WorkspaceServiceTests
         Assert.Equal(WindowBounds.Default, window.Bounds);
     }
 
+    /// <summary>Naming an open window keeps the name and saves at once, so that Conversations shows it.</summary>
+    [Fact]
+    public void Names_an_open_window_and_saves_at_once()
+    {
+        SessionWindow window = TestData.Window(WindowStatus.Open, TestData.Tab());
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(window);
+
+        bool renamed = harness.Service.RenameWindow(window.Id, "Safety plan");
+
+        Assert.True(renamed);
+        Assert.Equal("Safety plan", harness.Store.Saved.Windows.Single(saved => saved.Id == window.Id).Name);
+        Assert.Equal(1, harness.Store.SaveCount);
+    }
+
+    /// <summary>An empty name takes the name away, so the window shows its number again.</summary>
+    [Fact]
+    public void Takes_the_name_away_with_an_empty_one()
+    {
+        SessionWindow window = TestData.Window(WindowStatus.Open, TestData.Tab());
+        window.Rename("widget master");
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(window);
+
+        harness.Service.RenameWindow(window.Id, "");
+
+        Assert.Null(harness.Store.Saved.Windows.Single(saved => saved.Id == window.Id).Name);
+    }
+
+    /// <summary>A window that does not exist, or is closed, is not named and nothing is saved.</summary>
+    [Fact]
+    public void Names_no_unknown_or_closed_window()
+    {
+        SessionWindow open = TestData.Window(WindowStatus.Open, TestData.Tab());
+        SessionWindow closed = TestData.Window(WindowStatus.Closed, TestData.Tab());
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(open, closed);
+
+        bool unknown = harness.Service.RenameWindow(new WindowId(Guid.NewGuid()), "x");
+        bool shut = harness.Service.RenameWindow(closed.Id, "x");
+
+        Assert.False(unknown);
+        Assert.False(shut);
+        Assert.Null(closed.Name);
+        Assert.Equal(0, harness.Store.SaveCount);
+    }
+
+    /// <summary>During the shutdown, a rename is kept in memory but not saved, as every other change.</summary>
+    [Fact]
+    public void Saves_no_rename_during_the_shutdown()
+    {
+        SessionWindow window = TestData.Window(WindowStatus.Open, TestData.Tab());
+        WorkspaceHarness harness = WorkspaceHarness.Loaded(window);
+        harness.Service.BeginShutdown();
+
+        harness.Service.RenameWindow(window.Id, "Safety plan");
+
+        Assert.Equal(0, harness.Store.SaveCount);
+    }
+
     /// <summary>A title for a tab that no longer exists is ignored.</summary>
     [Fact]
     public void Ignores_a_title_for_an_unknown_tab()

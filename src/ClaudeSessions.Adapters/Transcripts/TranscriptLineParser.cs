@@ -79,6 +79,29 @@ internal static class TranscriptLineParser
         }
     }
 
+    /// <summary>Reads a line Claude Code writes when its queue of messages typed while it was busy changes.</summary>
+    /// <param name="line">The line's UTF-8 bytes, without its line break.</param>
+    /// <returns>The change, or null for any other line.</returns>
+    public static QueueOperation? Queue(ReadOnlyMemory<byte> line)
+    {
+        if (line.Span.IndexOf("\"queue-operation\""u8) < 0)
+        {
+            return null;
+        }
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(line);
+            JsonElement root = document.RootElement;
+            return root.ValueKind == JsonValueKind.Object && Text(root, "type") == "queue-operation" && OptionalText(root, "operation") is string operation
+                ? new QueueOperation(operation, Timestamp(root))
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     private static TranscriptRecord? Read(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object)

@@ -10,7 +10,7 @@ namespace ClaudeSessions.Adapters.Transcripts;
 /// <summary>
 /// The commands of Conversations to ClaudeSessions, written the same way whatever carries them: a request is
 /// one JSON line <c>{"command":…,"tabId":…,"windowId":…,"text":…}</c>, with command <c>prompt</c>, <c>show</c>,
-/// <c>window</c>, <c>tab</c>, <c>update</c>, <c>wake</c>, <c>seen</c>, <c>key</c> (the key's name in <c>text</c>), <c>answer</c> (the answer as JSON in <c>text</c>), <c>approveplan</c> (<c>auto</c> or <c>manual</c> in <c>text</c>) or <c>rewind</c> (which adds <c>steps</c> and <c>mode</c>); the answer is one line holding the outcome's name.
+/// <c>window</c>, <c>tab</c>, <c>rename</c> (the name in <c>text</c>, none to take it away), <c>update</c>, <c>wake</c>, <c>seen</c>, <c>key</c> (the key's name in <c>text</c>), <c>answer</c> (the answer as JSON in <c>text</c>), <c>approveplan</c> (<c>auto</c> or <c>manual</c> in <c>text</c>) or <c>rewind</c> (which adds <c>steps</c> and <c>mode</c>); the answer is one line holding the outcome's name.
 /// The named pipe carries them on this computer (<see cref="SessionCommandPipe"/>), the bridge from another
 /// device (<see cref="Bridge.RemoteSessionCommands"/>).
 /// </summary>
@@ -22,6 +22,7 @@ public static class SessionCommandProtocol
     private const string PromptCommand = "prompt";
     private const string WindowCommand = "window";
     private const string TabCommand = "tab";
+    private const string RenameCommand = "rename";
     private const string ShowCommand = "show";
     private const string UpdateCommand = "update";
     private const string WakeCommand = "wake";
@@ -66,6 +67,8 @@ public static class SessionCommandProtocol
 
     internal static string Tab(WindowId windowId) => Line(TabCommand, null, windowId.ToString(), null);
 
+    internal static string Rename(WindowId windowId, string? name) => Line(RenameCommand, null, windowId.ToString(), name);
+
     internal static string Update() => Line(UpdateCommand, null, null, null);
 
     internal static string Wake() => Line(WakeCommand, null, null, null);
@@ -108,6 +111,8 @@ public static class SessionCommandProtocol
                 return (await commands.OpenWindowAsync().ConfigureAwait(false)).ToString();
             case TabCommand when WindowId.TryParse(request.WindowId, out WindowId windowId):
                 return (await commands.OpenTabAsync(windowId).ConfigureAwait(false)).ToString();
+            case RenameCommand when WindowId.TryParse(request.WindowId, out WindowId renamed):
+                return (await commands.RenameWindowAsync(renamed, request.Text).ConfigureAwait(false)).ToString();
             case UpdateCommand:
                 return (await commands.UpdateAsync().ConfigureAwait(false)).ToString();
             case WakeCommand:

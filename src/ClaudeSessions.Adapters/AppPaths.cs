@@ -33,6 +33,15 @@ public static class AppPaths
     /// <summary>The certificates of the bridge to another device.</summary>
     public static string BridgeFolder => Path.Combine(DataFolder, "bridge");
 
+    /// <summary>
+    /// The installation folder, which holds ClaudeSessions, Consignes and install-source.json, seen from any of the apps:
+    /// Conversations runs from its subfolder. The folder of the running app outside an installation.
+    /// </summary>
+    public static string InstallFolder => InstallLayout.FolderOf(AppContext.BaseDirectory, File.Exists);
+
+    /// <summary>The ClaudeSessions app, in the installation folder.</summary>
+    public static string ClaudeSessionsExecutable => Path.Combine(InstallFolder, InstallLayout.ClaudeSessionsFileName);
+
     /// <summary>The Consignes app, installed next to ClaudeSessions.</summary>
-    public static string ConsignesExecutable => Path.Combine(AppContext.BaseDirectory, "Consignes.exe");
+    public static string ConsignesExecutable => Path.Combine(InstallFolder, "Consignes.exe");
 }

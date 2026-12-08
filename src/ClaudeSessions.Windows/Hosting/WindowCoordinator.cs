@@ -384,6 +384,15 @@ internal sealed class WindowCoordinator : ITabVisibility
         return WindowOutcome.Done;
     }
 
+    /// <summary>Names an open window for Conversations, or takes its name away.</summary>
+    /// <param name="windowId">The window.</param>
+    /// <param name="name">The name as typed.</param>
+    /// <returns>Done, or NoSuchWindow when no open window has this id.</returns>
+    public WindowOutcome RenameWindow(WindowId windowId, string? name)
+    {
+        return _service.RenameWindow(windowId, name) ? WindowOutcome.Done : WindowOutcome.NoSuchWindow;
+    }
+
     /// <summary>Signals the approval a session asks for.</summary>
     /// <param name="tabId">The tab.</param>
     public void OnApprovalRequested(TabId tabId)

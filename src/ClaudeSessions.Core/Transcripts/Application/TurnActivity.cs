@@ -5,7 +5,8 @@ using ClaudeSessions.Core.Transcripts.Domain;
 namespace ClaudeSessions.Core.Transcripts.Application;
 
 /// <summary>
-/// Tells from a conversation whether Claude is working: a turn runs from the last prompt until Claude Code
+/// Tells from a conversation whether Claude is working: a turn runs from the last prompt, or from the first reply
+/// after the last end when a background agent's notice started it, until Claude Code
 /// marks its end, the model stops because it is done, or the user interrupts it. A session whose process died
 /// mid-turn never marks the end, so a turn with no write for <see cref="StaleAfter"/> and no tool awaited is
 /// taken as over.
@@ -25,30 +26,55 @@ public static class TurnActivity
         {
             return null;
         }
-        int start = -1;
-        for (int index = conversation.Entries.Count - 1; index >= 0; index--)
-        {
-            ConversationEntry entry = conversation.Entries[index];
-            if (entry is TurnEnd)
-            {
-                return null;
-            }
-            if (entry is UserPrompt)
-            {
-                start = index;
-                break;
-            }
-        }
+        int start = StartOf(conversation);
         if (start < 0 || conversation.Entries[^1] is AssistantMessage { EndsTurn: true })
         {
             return null;
         }
-        AssistantMessage[] replies = [.. conversation.Entries.Skip(start + 1).OfType<AssistantMessage>()];
+        AssistantMessage[] replies = [.. conversation.Entries.Skip(start).OfType<AssistantMessage>()];
         string? running = replies.LastOrDefault()?.Blocks.OfType<ToolCall>().LastOrDefault(call => call.Result is null)?.Name;
         if (running is null && conversation.LastWrite is DateTimeOffset written && now - written > StaleAfter)
         {
             return null;
         }
         return new TurnProgress(conversation.Entries[start].Timestamp, replies.Sum(reply => reply.OutputTokens), running);
+    }
+
+    /// <summary>
+    /// Tells whether Claude Code holds a message in its queue: one typed while it was busy, as during a /compact that
+    /// writes nothing until it ends, is taken in later. A queue left untouched for <see cref="StaleAfter"/>, by a
+    /// session that died, no longer counts.
+    /// </summary>
+    /// <param name="conversation">The conversation, or its last entries.</param>
+    /// <param name="now">The current time.</param>
+    /// <returns>True while a message waits in the queue.</returns>
+    public static bool HoldsQueuedMessage(Conversation? conversation, DateTimeOffset now)
+    {
+        return conversation?.QueuedSince is DateTimeOffset since && now - since <= StaleAfter;
+    }
+
+    /// <summary>
+    /// Finds where the running turn starts: the last prompt, or, when an end comes later, the first reply after that
+    /// end, a background agent's notice starting a turn that the transcript records without a prompt.
+    /// </summary>
+    /// <param name="conversation">The conversation, or its last entries.</param>
+    /// <returns>The index of the turn's first entry; -1 when no turn runs.</returns>
+    private static int StartOf(Conversation conversation)
+    {
+        int firstReply = -1;
+        for (int index = conversation.Entries.Count - 1; index >= 0; index--)
+        {
+            switch (conversation.Entries[index])
+            {
+                case UserPrompt:
+                    return index;
+                case TurnEnd:
+                    return firstReply;
+                case AssistantMessage:
+                    firstReply = index;
+                    break;
+            }
+        }
+        return -1;
     }
 }

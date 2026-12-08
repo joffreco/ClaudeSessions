@@ -14,8 +14,10 @@ public sealed class SessionWindow
     /// <param name="bounds">Position and size of the window.</param>
     /// <param name="tabs">Tabs of the window, in display order.</param>
     /// <param name="selectedTabId">Tab shown in the window, if any.</param>
-    public SessionWindow(WindowId id, WindowStatus status, WindowBounds bounds, IEnumerable<SessionTab> tabs, TabId? selectedTabId)
+    /// <param name="name">Name the user gave the window, if any.</param>
+    public SessionWindow(WindowId id, WindowStatus status, WindowBounds bounds, IEnumerable<SessionTab> tabs, TabId? selectedTabId, string? name = null)
     {
+        Name = WindowName.Normalize(name);
         Id = id;
         Status = status;
         Bounds = bounds;
@@ -34,6 +36,16 @@ public sealed class SessionWindow
 
     /// <summary>Tabs of the window, in display order.</summary>
     public IReadOnlyList<SessionTab> Tabs => _tabs;
+
+    /// <summary>Name the user gave the window, shown instead of its number; null when it has none.</summary>
+    public string? Name { get; private set; }
+
+    /// <summary>Names the window, or takes its name away.</summary>
+    /// <param name="name">The name as typed; nothing but spaces takes the name away.</param>
+    public void Rename(string? name)
+    {
+        Name = WindowName.Normalize(name);
+    }
 
     /// <summary>Tab shown in the window; null only when the window has no tab.</summary>
     public TabId? SelectedTabId { get; private set; }

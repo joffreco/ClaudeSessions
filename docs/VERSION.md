@@ -5,6 +5,45 @@
 
 ---
 
+## Unreleased (Conversations folder, window names) — 2026-12-08
+
+No tag exists yet; this entry covers the uncommitted change-set on top of `d20822c`: window names, the Stop button, the queued-message and background-turn fixes, and Conversations updating alone from its own subfolder.
+
+### Breaking changes
+- Conversations moves into its own subfolder, `%LOCALAPPDATA%\Programs\ClaudeSessions\Conversations\`, with its own assemblies; `publish.sh` now publishes it to `publish/Conversations/`. `install.ps1` requires `Conversations\Conversations.exe` in `publish/` (a root `Conversations.exe` no longer counts) and fails otherwise.
+- The first install of this change must be a full one. The installed Conversations still hands its update to ClaudeSessions, and `install.ps1 -ConversationsOnly` is refused until the subfolder exists. Use **☰ → Vérifier les mises à jour** in ClaudeSessions, or `install.ps1` after quitting ClaudeSessions with Quitter.
+- The full install empties the `Conversations` subfolder, deletes the old root `Conversations.*` files (exe, dll, pdb, xml, deps.json, runtimeconfig.json) and repoints the Conversations shortcuts (Start menu, desktop, taskbar pins) at the subfolder. Taskbar pins are repaired on a best-effort basis: if a pinned Conversations no longer opens, unpin and pin it again.
+- Conversations' own ☰ « Vérifier les mises à jour » no longer hands the update to ClaudeSessions: it replaces only its subfolder, while ClaudeSessions and Consignes keep running (the phone still hands over to ClaudeSessions). A change that also touches ClaudeSessions only takes effect after ClaudeSessions' own update; Conversations says so in its confirmation.
+- `workspace.json` windows gain an optional `name`, written only for a renamed window. An older build ignores it, so a rollback shows « Fenêtre N » again; nothing is lost in the file.
+- New pipe/bridge command `rename` (window name). An older ClaudeSessions leaves it unanswered, and Conversations reports « ClaudeSessions ne répond pas » when a window is renamed: ClaudeSessions must be updated too.
+- An interrupted Conversations-only update leaves the marker `Conversations.updating` in the installation folder; every later `-ConversationsOnly` run is refused until a full update repairs it (the full install removes the marker).
+
+### Manual deployment steps
+Run these in order:
+
+1. **Publish (WSL)** — only when installing by hand; the ☰ menu update publishes for you. Builds all three apps, Conversations into `publish/Conversations/` (the folder is wiped first so no file of an older build stays).
+   ```bash
+   cd ~/Sources/ClaudeSessions && ./publish.sh
+   ```
+2. **Full install, from ClaudeSessions' menu or by hand** — **☰ → Vérifier les mises à jour** in ClaudeSessions does steps 1 and 3 itself. By hand, quit ClaudeSessions with **Quitter** first, then run in Windows PowerShell:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File \\wsl.localhost\Debian\home\joff\Sources\ClaudeSessions\install.ps1 -Restart
+   ```
+   It closes Conversations and Consignes, copies the three apps (Conversations into its subfolder), checks that each executable starts and every assembly loads (it restores the previous version otherwise), deletes the old root `Conversations.*` files, repoints the shortcuts and starts the apps again. Every ClaudeSessions tab relaunches; sessions resume.
+3. **Check the shortcuts** — open Conversations from the Start menu, the desktop and the taskbar pin. Re-pin the taskbar button if it does not open Conversations.
+4. **Later Conversations-only updates** — nothing to do by hand: ☰ → « Vérifier les mises à jour » in Conversations. To run it by hand after `./publish.sh --conversations`:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File \\wsl.localhost\Debian\home\joff\Sources\ClaudeSessions\install.ps1 -WaitForProcess <pid> -Restart -ConversationsOnly
+   ```
+
+### Notes
+- Verify: `%LOCALAPPDATA%\Programs\ClaudeSessions\Conversations\Conversations.exe` exists, no `Conversations.*` file remains at the root of `%LOCALAPPDATA%\Programs\ClaudeSessions`, and a window renamed with the ✎ pencil in Conversations keeps its name after ClaudeSessions restarts (`name` in `workspace.json`).
+- Rollback: a full install keeps the previous version in `ClaudeSessions.previous` and restores it on a failed copy or refused assembly; a Conversations-only update keeps `ClaudeSessions.conversations-previous` and restores it likewise. Shortcut repointing is not undone.
+- The `rename` command and the shared changes reach ClaudeSessions only through its own update, so after a Conversations-only update run the ClaudeSessions menu update too when a release touches the shared code.
+- No WSL step: `wsl/setup.sh` needs no rerun for this change.
+
+---
+
 ## Unreleased — 2026-11-04
 
 No tag exists yet; this entry covers everything since the commit `33eb125`, up to the working tree on top of `origin/main` (hook records on the Windows side, approval signal, taskbar badge, quick tab switcher, AltGr, then Consignes, auto-sleep of idle tabs, window bounds in device pixels, light/dark mode).

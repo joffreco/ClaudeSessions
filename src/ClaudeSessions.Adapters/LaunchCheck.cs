@@ -4,8 +4,8 @@ namespace ClaudeSessions.Adapters;
 
 /// <summary>
 /// <c>--check-install</c>: install.ps1 starts each executable with this argument to learn, before switching over,
-/// whether Windows (Smart App Control) lets it start. ClaudeSessions and Conversations exit at once; Consignes also
-/// loads every assembly of the folder.
+/// whether Windows (Smart App Control) lets it start. ClaudeSessions exits at once; Consignes also loads every
+/// assembly of the installation folder, and Conversations every assembly of its own subfolder (<see cref="InstallCheck"/>).
 /// </summary>
 public static class LaunchCheck
 {

@@ -228,6 +228,8 @@ public sealed class BridgeTests : IDisposable
 
         public Task<WindowOutcome> OpenTabAsync(WindowId windowId) => Record($"tab {windowId}");
 
+        public Task<WindowOutcome> RenameWindowAsync(WindowId windowId, string? name) => Record($"rename {windowId} {name}");
+
         public Task<WindowOutcome> UpdateAsync() => Record("update");
 
         public Task<WindowOutcome> WakeAllAsync() => Record("wake");

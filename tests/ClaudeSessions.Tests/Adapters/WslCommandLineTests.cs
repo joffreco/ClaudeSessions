@@ -121,5 +121,12 @@ public sealed class WslCommandLineTests
         Assert.Equal(["-d", "Ubuntu-24.04", "--cd", "/home/joff/Projets/ClaudeSessions", "-e", "bash", "-lc", "./publish.sh"], WslCommandLine.PublishArguments(Repository));
     }
 
+    /// <summary>Conversations alone is published with publish.sh's own option, in the repository.</summary>
+    [Fact]
+    public void Builds_the_publish_arguments_of_conversations_alone()
+    {
+        Assert.Equal(["-d", "Ubuntu-24.04", "--cd", "/home/joff/Projets/ClaudeSessions", "-e", "bash", "-lc", "./publish.sh --conversations"], WslCommandLine.PublishArguments(Repository, conversationsOnly: true));
+    }
+
     // category N/A: error — building the command line has no failure path; the ids are validated types.
 }

@@ -20,7 +20,7 @@ public static class SelfUpdater
     private static readonly TimeSpan StepTimeout = TimeSpan.FromMinutes(10);
 
     /// <summary>The repository the installed app comes from; null when it was not installed from WSL.</summary>
-    public static InstallSource? Source => InstallSourceFile.Load(Path.Combine(AppContext.BaseDirectory, InstallSourceFile.FileName));
+    public static InstallSource? Source => InstallSourceFile.Load(Path.Combine(AppPaths.InstallFolder, InstallSourceFile.FileName));
 
     /// <summary>Commit the running app was built from; null when unknown.</summary>
     public static string? InstalledRevision => UpdateCheck.RevisionOf(typeof(SelfUpdater).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
@@ -36,23 +36,25 @@ public static class SelfUpdater
         return (check, check is null ? run.Tail : "");
     }
 
-    /// <summary>Publishes the app into the publish folder of the repository.</summary>
+    /// <summary>Publishes the apps, or Conversations alone, into the publish folder of the repository.</summary>
     /// <param name="wslExecutable">The wsl.exe to run.</param>
     /// <param name="source">The repository.</param>
+    /// <param name="conversationsOnly">True to publish Conversations alone, into publish/Conversations.</param>
     /// <returns>Whether it worked, with the last lines written.</returns>
-    public static Task<WslRun> PublishAsync(string wslExecutable, InstallSource source)
+    public static Task<WslRun> PublishAsync(string wslExecutable, InstallSource source, bool conversationsOnly = false)
     {
-        return WslProcessRunner.RunAsync(wslExecutable, WslCommandLine.PublishArguments(source), StepTimeout);
+        return WslProcessRunner.RunAsync(wslExecutable, WslCommandLine.PublishArguments(source, conversationsOnly), StepTimeout);
     }
 
     /// <summary>
-    /// Starts install.ps1 of the repository, hidden, so that it replaces the apps once this process exits
-    /// and starts the new version of the app that asked.
+    /// Starts install.ps1 of the repository, hidden, so that it replaces the apps, or Conversations alone, once this
+    /// process exits and starts the new version of the app that asked.
     /// </summary>
     /// <param name="source">The repository.</param>
     /// <param name="app">The app to start again, ClaudeSessions or Conversations, as install.ps1 names it in -App.</param>
+    /// <param name="conversationsOnly">True to replace only Conversations' folder (install.ps1 -ConversationsOnly), leaving the other apps running.</param>
     /// <returns>Null when the installer started, else why it did not.</returns>
-    public static string? StartInstaller(InstallSource source, string app)
+    public static string? StartInstaller(InstallSource source, string app, bool conversationsOnly = false)
     {
         // Not the app's working directory, the installation folder: the installer would lock the folder it replaces.
         ProcessStartInfo start = new("powershell.exe") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetTempPath() };
@@ -60,6 +62,7 @@ public static class SelfUpdater
         [
             "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", source.InstallerPath,
             "-WaitForProcess", Environment.ProcessId.ToString(CultureInfo.InvariantCulture), "-Restart", "-App", app,
+            .. conversationsOnly ? (string[])["-ConversationsOnly"] : [],
         ];
         foreach (string argument in arguments)
         {

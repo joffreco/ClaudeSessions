@@ -33,6 +33,37 @@ public sealed class JsonWorkspaceStoreTests
         Assert.Equal((closed.Tab.Id, closed.WindowId, closed.ClosedAt), (loaded.ClosedTabs[0].Tab.Id, loaded.ClosedTabs[0].WindowId, loaded.ClosedTabs[0].ClosedAt));
     }
 
+    /// <summary>A window's name loads back; a window without one loads without one.</summary>
+    [Fact]
+    public void Loads_back_the_names_of_the_windows()
+    {
+        using TempFolder folder = new();
+        JsonWorkspaceStore store = new(folder.File("workspace.json"));
+        SessionWindow named = TestData.Window(WindowStatus.Open, TestData.Tab());
+        named.Rename("Safety plan");
+        SessionWindow unnamed = TestData.Window(WindowStatus.Open, TestData.Tab());
+        store.Save(new Workspace([named, unnamed], []));
+
+        Workspace loaded = store.Load();
+
+        Assert.Equal<string?[]>(["Safety plan", null], [.. loaded.Windows.Select(window => window.Name)]);
+    }
+
+    /// <summary>A name edited by hand in the file is cleaned on load, as a typed one.</summary>
+    [Fact]
+    public void Cleans_a_name_edited_by_hand()
+    {
+        using TempFolder folder = new();
+        JsonWorkspaceStore store = new(folder.File("workspace.json"));
+        store.Save(new Workspace([TestData.Window(WindowStatus.Open, TestData.Tab())], []));
+        string path = folder.File("workspace.json");
+        File.WriteAllText(path, File.ReadAllText(path).Replace("\"name\": null", "\"name\": \" widget\\r\\nmaster \""));
+
+        Workspace loaded = store.Load();
+
+        Assert.Equal("widget master", Assert.Single(loaded.Windows).Name);
+    }
+
     /// <summary>No file means an empty workspace.</summary>
     [Fact]
     public void Loads_an_empty_workspace_when_no_file_exists()

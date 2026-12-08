@@ -74,6 +74,7 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 - `consignesPollSeconds` setting in `settings.json`
 - Consignes state stored in `%LOCALAPPDATA%\ClaudeSessions\consignes-state.json`
 - `wsl/setup.sh` links the `consigne` command and the skill, and creates `~/.claude/consignes`
+- A compaction under way shows in Conversations, on Windows and in Avalonia: « Compaction de la conversation · N s » or « Compaction automatique · N s » on the selected tab. The WSL hook writes `<tab_id>.compacting` at `PreCompact` and removes it at `PostCompact` or at the `SessionStart` that follows a compaction (`wsl/claude-sessions-hook.sh`; `wsl/setup.sh` now registers `PreCompact` and `PostCompact`, so rerun it); ClaudeSessions reads it (`CompactionSignalFiles`, `ICompactionSignals`, `CompactionActivity`) and the count stops at the first transcript entry after the signal's start or after 5 minutes. During a compaction **Stop** is hidden and a rewind is refused
 
 ### Changed
 
@@ -122,6 +123,7 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- A subagent's report handed to Claude mid-turn (a `queued_command` attachment flagged `isMeta`) showed as a user prompt in Conversations: it is now left out, as between turns. The transcript snapshots of the Android app moved to format version 2, so each is read again once
 - The unfolded card of a tool call cut its command at 160 characters, in Conversations on Windows and in the Android app: it now shows up to 4 000, as for the output
 - Messages sent from Conversations could pile up in the field of Claude Code when Enter did not submit them, then leave together with the next Enter that did: on 2026-12-06, a field holding a `! gh repo create …` line ran it as a shell command along with three later messages. The field is now checked before and after each message (see Added)
 - A message sent from Conversations with an image stayed in grey at the bottom of the conversation: the reader writes the image block as `[image]` in the prompt's text, which the comparison with the message sent did not leave out (`ImagePrompt.SameMessage`). In the Android app, a message still missing 45 s after it left, with Claude idle, now leaves its grey bubble for a line under the field saying it may have stayed in the terminal's field

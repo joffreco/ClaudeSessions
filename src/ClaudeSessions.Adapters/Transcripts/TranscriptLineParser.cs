@@ -199,7 +199,8 @@ internal static class TranscriptLineParser
     }
 
     // An attachment line links the chain; a skill_listing one also lists the skills, names apart and
-    // "- name: description" lines in its content; a queued_command one holds a message typed while Claude worked.
+    // "- name: description" lines in its content; a queued_command one holds a message typed while Claude worked,
+    // or, flagged isMeta in the attachment, a message of another agent handed to Claude mid-turn.
     private static TranscriptRecord Attachment(JsonElement root, string kind, string uuid, JsonElement attachment)
     {
         string type = Text(attachment, "type");
@@ -227,7 +228,7 @@ internal static class TranscriptLineParser
             OptionalText(root, "parentUuid"),
             OptionalText(root, "logicalParentUuid"),
             Flag(root, "isSidechain"),
-            Flag(root, "isMeta"),
+            Flag(root, "isMeta") || Flag(attachment, "isMeta"),
             false,
             "",
             null,

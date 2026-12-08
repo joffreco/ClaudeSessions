@@ -79,6 +79,9 @@ public sealed class MainView : UserControl
     // choices made in it stay.
     private readonly ContentControl _promptCard = new() { IsVisible = false };
     private readonly HashSet<string> _answeredPrompts = [];
+    // The compaction the hook tells of in the selected tab, read with its conversation.
+    private CompactionSignal? _compaction;
+    private bool _shownCompacting;
     private PermissionPrompt? _cardPrompt;
     private bool _readingPrompt;
     // The images chosen for the message being written, sent with it.
@@ -926,6 +929,8 @@ public sealed class MainView : UserControl
         _activity.IsVisible = false;
         _stop.IsVisible = false;
         _clearField.IsVisible = false;
+        _compaction = null;
+        _shownCompacting = false;
         _shownAwaits = false;
         ShowPromptCard(null);
         _ = RefreshPromptCardAsync();
@@ -976,8 +981,10 @@ public sealed class MainView : UserControl
         {
             Conversation? conversation = await Task.Run(() => services.Transcripts.ReadAsync(tab.Session)).ConfigureAwait(true);
             StatusLine? statusLine = await Task.Run(() => services.StatusLines.ReadAsync(tab.Session)).ConfigureAwait(true);
+            CompactionSignal? compaction = await Task.Run(() => services.Compactions.ReadAsync(selected)).ConfigureAwait(true);
             if (_selected == selected)
             {
+                _compaction = compaction;
                 ShowConversation(tab, conversation, partial: false);
                 ShowStatusLine(statusLine);
                 ShowActivity(conversation);
@@ -998,17 +1005,25 @@ public sealed class MainView : UserControl
         }
     }
 
+    // The activity line of the shown tab; a compaction under way, which the transcript does not show, comes first.
     private void ShowActivity(Conversation? conversation)
     {
         DateTimeOffset now = DateTimeOffset.UtcNow;
         TurnProgress? progress = TurnActivity.Of(conversation, now);
-        _activity.IsVisible = progress is not null;
-        if (progress is not null)
+        bool compacting = CompactionActivity.IsUnderWay(_compaction, conversation, now);
+        _activity.IsVisible = compacting || progress is not null;
+        if (compacting)
+        {
+            _activity.Text = Wording.Activity(_compaction!, now);
+        }
+        else if (progress is not null)
         {
             _activity.Text = Wording.Activity(progress, now);
         }
-        // A dialog has its own buttons in the card: Stop is for a turn under way.
-        _stop.IsVisible = progress is { AwaitsAnswer: false };
+        // A dialog has its own buttons in the card: Stop is for a turn under way, not a compaction, which Escape may
+        // not stop.
+        _shownCompacting = compacting;
+        _stop.IsVisible = progress is { AwaitsAnswer: false } && !compacting;
         ExpirePending();
         bool awaits = progress is { AwaitsAnswer: true };
         if (awaits != _shownAwaits)
@@ -1752,6 +1767,11 @@ public sealed class MainView : UserControl
         if (prompts.Count == 0)
         {
             _status.Text = "Cette conversation n'a aucun message où revenir.";
+            return;
+        }
+        if (_shownCompacting)
+        {
+            _status.Text = "Compaction en cours : attends qu'elle finisse avant de revenir en arrière.";
             return;
         }
         if (_stop.IsVisible)

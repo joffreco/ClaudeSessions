@@ -64,6 +64,7 @@ internal sealed class App : Application
             new StatusLineFiles(settings.StatusLinesDirectory),
             new TabStateFile(AppPaths.TabStatesFile),
             new PermissionPromptFiles(AppPaths.SessionRecordsFolder),
+            new CompactionSignalFiles(AppPaths.SessionRecordsFolder),
             settings.WindowsPathOf,
             new ZoomFile(AppPaths.ConversationsPreferencesFile),
             settings.SessionImagesFolder,

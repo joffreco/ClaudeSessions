@@ -21,6 +21,7 @@ namespace ClaudeSessions.Conversations.Ui;
 /// <param name="StatusLines">The status lines of the sessions.</param>
 /// <param name="TabStates">The state of the tabs as ClaudeSessions paints them.</param>
 /// <param name="Prompts">The dialogs of Claude Code the hook offers, to answer them from Conversations.</param>
+/// <param name="Compactions">The compactions under way, as the hook signals them.</param>
 public sealed record ConversationServices(
     ConversationTabs Tabs,
     ITranscriptSource Transcripts,
@@ -28,7 +29,8 @@ public sealed record ConversationServices(
     ISessionCommands Commands,
     IStatusLineSource StatusLines,
     ITabStateSource TabStates,
-    IPermissionPrompts Prompts)
+    IPermissionPrompts Prompts,
+    ICompactionSignals Compactions)
 {
     /// <summary>Gets where the images of a message are saved; null where images cannot be sent.</summary>
     public IImageDrop? Images { get; init; }
@@ -66,6 +68,7 @@ public sealed record ConversationServices(
             new StatusLineFiles(roots.StatusLines, files),
             // A bridge older than the published states names no file: no tab state, as before them.
             new TabStateFile(roots.TabStates ?? "", files),
-            new PermissionPromptFiles(roots.SessionRecords, files));
+            new PermissionPromptFiles(roots.SessionRecords, files),
+            new CompactionSignalFiles(roots.SessionRecords, files));
     }
 }

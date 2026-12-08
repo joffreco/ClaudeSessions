@@ -27,8 +27,9 @@ for skill in "$repo"/skill/*/; do ln -sfn "${skill%/}" "$HOME/.claude/skills/$(b
 
 [ -f "$settings" ] || echo '{}' > "$settings"
 # Each entry is an event, with after a colon the matcher of its tools: PreToolUse only for the tools that wait
-# for the user's answer in the terminal, a question of Claude or a plan to approve.
-for entry in SessionStart PermissionRequest 'PreToolUse:AskUserQuestion|ExitPlanMode'; do
+# for the user's answer in the terminal, a question of Claude or a plan to approve. PreCompact and PostCompact
+# tell Conversations that a compaction is under way.
+for entry in SessionStart PermissionRequest 'PreToolUse:AskUserQuestion|ExitPlanMode' PreCompact PostCompact; do
   event=${entry%%:*}
   matcher=""
   [[ "$entry" == *:* ]] && matcher=${entry#*:}

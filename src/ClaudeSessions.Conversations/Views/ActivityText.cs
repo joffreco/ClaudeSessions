@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using ClaudeSessions.Core.Transcripts.Application;
 using ClaudeSessions.Core.Transcripts.Domain;
 
 namespace ClaudeSessions.Conversations.Views;
@@ -35,6 +36,15 @@ internal static class ActivityText
             parts.Add(tool + " en cours");
         }
         return string.Join(" · ", parts);
+    }
+
+    /// <summary>Describes a compaction under way, such as « Compaction de la conversation · 33 s ».</summary>
+    /// <param name="compaction">The compaction.</param>
+    /// <param name="now">The current time.</param>
+    /// <returns>The line.</returns>
+    public static string Of(CompactionSignal compaction, DateTimeOffset now)
+    {
+        return (compaction.Automatic ? "Compaction automatique" : "Compaction de la conversation") + " · " + Duration(CompactionActivity.Elapsed(compaction, now));
     }
 
     /// <summary>Writes a duration the way the terminal does, in French: « 33 s », « 1 min 12 s », « 1 h 05 min ».</summary>

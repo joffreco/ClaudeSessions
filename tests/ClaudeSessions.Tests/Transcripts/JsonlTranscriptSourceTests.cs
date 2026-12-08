@@ -244,6 +244,27 @@ public sealed class JsonlTranscriptSourceTests
         Assert.Equal(["Corrige le lag", "Je regarde.", "fini", "Merci."], conversation!.Entries.Select(Describe));
     }
 
+    /// <summary>
+    /// A subagent's report handed to Claude mid-turn is a queued_command attachment flagged isMeta, not a message of the
+    /// user: it is left out, as the isMeta user line that carries such a report between turns is.
+    /// </summary>
+    [Fact]
+    public async Task Leaves_out_an_agent_message_handed_over_mid_turn()
+    {
+        using TempFolder folder = new();
+        Write(
+            folder,
+            Prompt("p1", null, "Lance la revue"),
+            Reply("a1", "p1", "m1", new { type = "text", text = "Les relecteurs tournent." }),
+            Line(new { type = "attachment", uuid = "q1", parentUuid = "a1", isSidechain = false, timestamp = Time, attachment = new { type = "queued_command", prompt = "<agent-message from=\"a7d6\">\nRapport</agent-message>", commandMode = "prompt", isMeta = true, origin = new { kind = "peer" } } }),
+            Line(new { type = "attachment", uuid = "q2", parentUuid = "q1", isSidechain = false, timestamp = Time, attachment = new { type = "queued_command", prompt = "et ensuite ?", commandMode = "prompt", isMeta = false, origin = new { kind = "human" } } }),
+            Reply("a2", "q2", "m2", new { type = "text", text = "Rapport reçu." }));
+
+        Conversation? conversation = await new JsonlTranscriptSource(folder.Path).ReadAsync(Session);
+
+        Assert.Equal(["Lance la revue", "Les relecteurs tournent.", "et ensuite ?", "Rapport reçu."], conversation!.Entries.Select(Describe));
+    }
+
     /// <summary>Read in tiny chunks, so that lines straddle them, a transcript gives the same conversation as read whole.</summary>
     [Fact]
     public async Task Reads_lines_cut_across_chunks()

@@ -62,6 +62,7 @@ internal sealed class MainWindow : Window
     private bool _promptFocusPending;
     // The dialog of Claude Code shown above the field, which the hook offers until it is answered somewhere.
     private readonly IPermissionPrompts _prompts;
+    private readonly ICompactionSignals _compactions;
     private readonly ContentControl _promptCard = new() { Visibility = Visibility.Collapsed };
     private PermissionPrompt? _cardPrompt;
     private readonly HashSet<string> _answeredPrompts = [];
@@ -129,6 +130,9 @@ internal sealed class MainWindow : Window
     private readonly List<WindowMarks> _windowMarks = [];
     private readonly HashSet<TabId> _working = [];
     private readonly HashSet<TabId> _queued = [];
+    // The selected tab while the hook tells of a compaction there, and that compaction; no other tab is read.
+    private readonly HashSet<TabId> _compacting = [];
+    private CompactionSignal? _compaction;
     // Tabs whose session waits for an answer in the terminal: a question of Claude or a plan to approve.
     private readonly HashSet<TabId> _awaiting = [];
     // The tab states ClaudeSessions published, which this window paints as ClaudeSessions does.
@@ -164,6 +168,7 @@ internal sealed class MainWindow : Window
     /// <param name="statusLines">Reads the status line Claude Code last showed for a session.</param>
     /// <param name="tabStates">Reads the state of the tabs as ClaudeSessions paints them.</param>
     /// <param name="prompts">The dialogs of Claude Code the hook offers, answered from the card above the field.</param>
+    /// <param name="compactions">The compactions under way, as the hook signals them.</param>
     /// <param name="windowsPathOf">Turns a WSL path into the path Windows uses to reach it.</param>
     /// <param name="zoomFile">Keeps the zoom of the window between two runs.</param>
     /// <param name="sessionImagesFolder">The WSL folder where pasted images are saved for the sessions.</param>
@@ -175,6 +180,7 @@ internal sealed class MainWindow : Window
         IStatusLineSource statusLines,
         ITabStateSource tabStates,
         IPermissionPrompts prompts,
+        ICompactionSignals compactions,
         Func<string, string> windowsPathOf,
         ZoomFile zoomFile,
         string sessionImagesFolder,
@@ -185,6 +191,7 @@ internal sealed class MainWindow : Window
         _transcripts = transcripts;
         _commands = commands;
         _prompts = prompts;
+        _compactions = compactions;
         _statusLines = statusLines;
         _tabStates = tabStates;
         _windowsPathOf = windowsPathOf;
@@ -649,12 +656,16 @@ internal sealed class MainWindow : Window
         return null;
     }
 
-    // The activity line of the shown tab, from its whole conversation.
+    // The activity line of the shown tab, from its whole conversation; a compaction under way comes first.
     private void ShowActivity(Conversation? conversation)
     {
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        TurnProgress? progress = TurnActivity.Of(conversation, now);
-        if (progress is not null)
+        if (_compaction is CompactionSignal compaction && CompactionActivity.IsUnderWay(compaction, conversation, now))
+        {
+            _activityText.Text = ActivityText.Of(compaction, now);
+            _activityLine.Visibility = Visibility.Visible;
+        }
+        else if (TurnActivity.Of(conversation, now) is TurnProgress progress)
         {
             _activityText.Text = ActivityText.Of(progress, now);
             _activityLine.Visibility = Visibility.Visible;
@@ -662,6 +673,30 @@ internal sealed class MainWindow : Window
         else
         {
             _activityLine.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    // The compaction under way in the selected tab, which only the hook tells: Claude Code writes nothing to the
+    // transcript until it ends. Its line replaces the turn's while it lasts, and gives the turn's back after it.
+    private async Task RefreshCompactionAsync(Conversation? recent, DateTimeOffset now)
+    {
+        TabId? selected = _selected;
+        CompactionSignal? signal = selected is TabId tabId ? await _compactions.ReadAsync(tabId).ConfigureAwait(true) : null;
+        if (_selected != selected)
+        {
+            return;
+        }
+        bool wasCompacting = _compaction is not null;
+        _compacting.Clear();
+        _compaction = null;
+        if (selected is TabId shown && CompactionActivity.IsUnderWay(signal, recent, now))
+        {
+            _compacting.Add(shown);
+            _compaction = signal;
+        }
+        if (wasCompacting || _compaction is not null)
+        {
+            ShowActivity(recent);
         }
     }
 
@@ -677,9 +712,14 @@ internal sealed class MainWindow : Window
         try
         {
             DateTimeOffset now = DateTimeOffset.UtcNow;
+            Conversation? selectedRecent = null;
             foreach (ConversationTab tab in _current.Values.ToList())
             {
                 Conversation? recent = await _transcripts.ReadRecentAsync(tab.Session).ConfigureAwait(true);
+                if (tab.Id == _selected)
+                {
+                    selectedRecent = recent;
+                }
                 TurnProgress? progress = TurnActivity.Of(recent, now);
                 SetMember(_awaiting, tab.Id, progress is { AwaitsAnswer: true });
                 SetMember(_working, tab.Id, progress is not null);
@@ -688,6 +728,7 @@ internal sealed class MainWindow : Window
             }
             _working.IntersectWith(_current.Keys);
             _queued.IntersectWith(_current.Keys);
+            await RefreshCompactionAsync(selectedRecent, now).ConfigureAwait(true);
             ShowStop();
             _awaiting.IntersectWith(_current.Keys);
             IReadOnlyDictionary<TabId, TabState> previous = _published;
@@ -993,6 +1034,8 @@ internal sealed class MainWindow : Window
         _status.Text = "";
         _shownSession = null;
         _activityLine.Visibility = Visibility.Collapsed;
+        _compacting.Clear();
+        _compaction = null;
         ShowStop();
         _clearField.Visibility = Visibility.Collapsed;
         MarkSeen();
@@ -1695,10 +1738,10 @@ internal sealed class MainWindow : Window
         }
     }
 
-    // Shows the stop button while Claude works in the selected tab.
+    // Shows the stop button while Claude works in the selected tab; not during a compaction, which Escape may not stop.
     private void ShowStop()
     {
-        _stop.Visibility = _selected is TabId tabId && _working.Contains(tabId) ? Visibility.Visible : Visibility.Collapsed;
+        _stop.Visibility = _selected is TabId tabId && _working.Contains(tabId) && !_compacting.Contains(tabId) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async Task SendEscapeAsync(TabId tabId)
@@ -1739,6 +1782,11 @@ internal sealed class MainWindow : Window
         if (prompts.Count == 0)
         {
             _status.Text = "Cette conversation n'a aucun message où revenir.";
+            return;
+        }
+        if (_compacting.Contains(tabId))
+        {
+            _status.Text = "Compaction en cours : attends qu'elle finisse avant de revenir en arrière.";
             return;
         }
         if (_working.Contains(tabId))

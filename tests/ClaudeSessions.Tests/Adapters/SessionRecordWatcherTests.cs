@@ -39,6 +39,8 @@ public sealed class SessionRecordWatcherTests
     [InlineData("flash-trace.log")]
     [InlineData("not-a-tab.json")]
     [InlineData("not-a-tab.approval")]
+    [InlineData(TabText + ".compacting")]
+    [InlineData(TabText + ".request.json")]
     [InlineData(TabText)]
     [InlineData("")]
     [InlineData(null)]

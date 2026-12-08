@@ -7,7 +7,7 @@
 
 ## Unreleased (Conversations folder, window names) — 2026-12-08
 
-No tag exists yet; this entry covers the uncommitted change-set on top of `d20822c`: window names, the Stop button, the queued-message and background-turn fixes, and Conversations updating alone from its own subfolder.
+No tag exists yet; this entry covers everything since `d20822c`: window names, the Stop button, the queued-message and background-turn fixes, Conversations updating alone from its own subfolder, and, after `5e4558e`, the compaction display and the mid-turn agent message fix.
 
 ### Breaking changes
 - Conversations moves into its own subfolder, `%LOCALAPPDATA%\Programs\ClaudeSessions\Conversations\`, with its own assemblies; `publish.sh` now publishes it to `publish/Conversations/`. `install.ps1` requires `Conversations\Conversations.exe` in `publish/` (a root `Conversations.exe` no longer counts) and fails otherwise.
@@ -16,6 +16,9 @@ No tag exists yet; this entry covers the uncommitted change-set on top of `d2082
 - Conversations' own ☰ « Vérifier les mises à jour » no longer hands the update to ClaudeSessions: it replaces only its subfolder, while ClaudeSessions and Consignes keep running (the phone still hands over to ClaudeSessions). A change that also touches ClaudeSessions only takes effect after ClaudeSessions' own update; Conversations says so in its confirmation.
 - `workspace.json` windows gain an optional `name`, written only for a renamed window. An older build ignores it, so a rollback shows « Fenêtre N » again; nothing is lost in the file.
 - New pipe/bridge command `rename` (window name). An older ClaudeSessions leaves it unanswered, and Conversations reports « ClaudeSessions ne répond pas » when a window is renamed: ClaudeSessions must be updated too.
+- Conversations (Windows and Avalonia) shows a compaction under way (« Compaction de la conversation · N s » or « Compaction automatique · N s »), read from `<tab_id>.compacting` in the records folder. The WSL hook writes it at `PreCompact` and removes it at `PostCompact` or at the `SessionStart` that follows a compaction. Until `wsl/setup.sh` is rerun in WSL the `PreCompact` and `PostCompact` hooks are not registered: nothing shows and nothing breaks. The menu update does not run `setup.sh`.
+- Limit: a compaction blocked by another `PreCompact` hook, failing or cancelled may leave the file; Conversations stops counting it at the first transcript entry after its start, or after 5 minutes. Whether Escape cancels a compaction is unverified, so **Stop** is hidden during one (and a rewind is refused).
+- Fix: an agent's report handed to Claude mid-turn no longer shows as a user prompt. The phone's transcript snapshots move to format version 2 and are read again once: one full reread per tab on the phone, no action needed.
 - An interrupted Conversations-only update leaves the marker `Conversations.updating` in the installation folder; every later `-ConversationsOnly` run is refused until a full update repairs it (the full install removes the marker).
 
 ### Manual deployment steps
@@ -36,11 +39,18 @@ Run these in order:
    powershell -ExecutionPolicy Bypass -File \\wsl.localhost\Debian\home\joff\Sources\ClaudeSessions\install.ps1 -WaitForProcess <pid> -Restart -ConversationsOnly
    ```
 
+5. **Register the compaction hooks (WSL, once)** — the hook script is a symlink to the repo, so its change takes effect after `git pull`; the two new hook registrations need `setup.sh` rerun. Safe to rerun, and skipping it only leaves the compaction display off.
+   ```bash
+   cd ~/Sources/ClaudeSessions && git pull && ./wsl/setup.sh
+   ```
+
 ### Notes
+- The compaction display and the mid-turn message fix need only a Conversations update (☰ → « Vérifier les mises à jour » in Conversations), provided the full install of `128ab9c` (step 2) was done first; the phone fix reaches the phone with the Android app's own update.
+- Verify the compaction display: run `/compact` in a tab; the selected tab shows « Compaction de la conversation · N s » and it disappears at the end. `~/.claude/settings.json` lists `PreCompact` and `PostCompact` after `setup.sh`.
 - Verify: `%LOCALAPPDATA%\Programs\ClaudeSessions\Conversations\Conversations.exe` exists, no `Conversations.*` file remains at the root of `%LOCALAPPDATA%\Programs\ClaudeSessions`, and a window renamed with the ✎ pencil in Conversations keeps its name after ClaudeSessions restarts (`name` in `workspace.json`).
 - Rollback: a full install keeps the previous version in `ClaudeSessions.previous` and restores it on a failed copy or refused assembly; a Conversations-only update keeps `ClaudeSessions.conversations-previous` and restores it likewise. Shortcut repointing is not undone.
 - The `rename` command and the shared changes reach ClaudeSessions only through its own update, so after a Conversations-only update run the ClaudeSessions menu update too when a release touches the shared code.
-- No WSL step: `wsl/setup.sh` needs no rerun for this change.
+- WSL: only step 5 (`setup.sh`) applies, for the compaction display; the earlier changes of this entry need no WSL step.
 
 ---
 

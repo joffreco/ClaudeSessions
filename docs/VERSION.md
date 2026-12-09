@@ -26,6 +26,7 @@ No tag exists yet; this entry covers everything since `d20822c`: window names, t
 - Windows voice typing from the Avalonia Conversations (`Space` in the empty field presses `Win+H`) needs a computer with Windows voice typing available; nothing to install.
 - The ✦ menu entries **Continuer**, **Regard neuf** and **Compacter** now send at once, without Enter, any draft in the field going after the command (`QuickAction.Sends`). No deploy action; Conversations only.
 - Conversations (Windows and Android) shows the messages waiting in Claude Code's queue, read from the `queue-operation` lines of the transcript, as grey bubbles « En attente · part à la fin du tour » at the end of the conversation; notices queued in tags (`task-notification`, `agent-message`) are left out. Each app reads the queue from the transcript itself (`TranscriptLog.Queued`): no action needed, Conversations only.
+- Fix: ClaudeSessions.exe crashed with an `UnauthorizedAccessException` from `JsonWorkspaceStore.Save` (twice on 2026-12-09) when Windows refused to move `workspace.json.tmp` over `workspace.json`; a refused save is now retried, then skipped until the next one. This is in ClaudeSessions.exe: a full update is needed, not a Conversations-only one.
 
 ### Manual deployment steps
 Run these in order:

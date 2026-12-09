@@ -178,6 +178,30 @@ public sealed class JsonWorkspaceStoreTests
         Assert.Empty(store.Load().Windows);
     }
 
+    /// <summary>
+    /// A save the file system refuses every time, as Windows does while another program holds the file, is given up
+    /// without an exception that would end the application; once the file can be written again, the next save writes
+    /// the whole workspace.
+    /// </summary>
+    [Fact]
+    public void Gives_up_a_refused_save_and_writes_at_the_next_one()
+    {
+        using TempFolder folder = new();
+        string path = folder.File("workspace.json");
+        Directory.CreateDirectory(Path.Combine(path, "in-the-way"));
+        JsonWorkspaceStore store = new(path, System.TimeSpan.Zero);
+        Workspace saved = new([TestData.Window(WindowStatus.Open, TestData.Tab())], []);
+
+        System.Exception? refused = Record.Exception(() => store.Save(saved));
+        Directory.Delete(path, recursive: true);
+        store.Save(saved);
+
+        Assert.Null(refused);
+        Assert.Single(store.Load().Windows);
+    }
+
+    // category N/A: malicious — the workspace file is the app's own, in the user's profile; no input crosses a trust boundary.
+
     /// <summary>Builds a version 1 document holding one window with one tab.</summary>
     /// <param name="sessionId">Session id written for the tab.</param>
     /// <param name="cwd">Directory written for the tab.</param>

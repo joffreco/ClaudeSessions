@@ -137,6 +137,7 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- ClaudeSessions no longer closes, taking every session with it, when Windows refuses to replace `workspace.json` while another program holds it a moment: the save is tried again up to five times, 40 ms apart, then given up, the previous file staying until the next save (`JsonWorkspaceStore.SaveAttempts`, `DefaultRetryDelay`)
 - Code blocks in the Android app follow a sideways swipe, with a fling, and start at the left (`CodePan`); vertical swipes still scroll the conversation. « Copier » sits on its own row above the code instead of covering its first line, on Windows too
 - Going back in Conversations always opens a dialog: when it cannot be done (the conversation still loading, a compaction under way, Claude at work), the reason comes in a dialog instead of a line under the field that went unseen, with **Arrêter Claude** when Claude works (`ConfirmDialog.TellAsync`)
 - In the light theme of Conversations, the bright colors of the status line (yellow, green) are darkened until they read on the light background

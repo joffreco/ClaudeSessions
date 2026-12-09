@@ -82,6 +82,34 @@ public sealed class TerminalScreenTests
         Assert.Equal("!", ClaudePromptField.Read(Field("! ")));
     }
 
+    /// <summary>
+    /// The prompt Claude Code suggests after a turn is drawn faint in the empty field, as captured on Claude Code 2.1:
+    /// it is the suggestion, and the field still reads as empty, so that a message sent replaces it.
+    /// </summary>
+    [Fact]
+    public void Reads_the_suggested_prompt_of_an_empty_field()
+    {
+        TerminalScreen screen = Field($"❯\u00a0{Esc}[2mmeteo varennes sur 3 jours{Esc}[22m");
+
+        Assert.Equal(("meteo varennes sur 3 jours", ""), (ClaudePromptField.Suggestion(screen), ClaudePromptField.Read(screen)));
+    }
+
+    /// <summary>
+    /// A hint is not a suggestion, nor is the faint end of text typed, nor anything in shell mode; once Tab takes the
+    /// suggestion it is drawn plain, as text typed.
+    /// </summary>
+    [Theory]
+    [InlineData("❯ \u001b[2mTry \"fix lint errors\"\u001b[22m")]
+    [InlineData("❯ \u001b[2mPress up to edit queued messages\u001b[22m")]
+    [InlineData("❯ tapé \u001b[2mmeteo\u001b[22m")]
+    [InlineData("! \u001b[2mls\u001b[22m")]
+    [InlineData("❯ meteo varennes sur 3 jours")]
+    [InlineData("❯ ")]
+    public void Reads_no_suggestion_where_there_is_none(string rows)
+    {
+        Assert.Null(ClaudePromptField.Suggestion(Field(rows)));
+    }
+
     /// <summary>Without a field between two rules, under a menu for instance, nothing is read.</summary>
     [Fact]
     public void Reads_no_field_under_a_menu()

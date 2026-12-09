@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using ClaudeSessions.Adapters;
 using ClaudeSessions.Core.Domain;
@@ -41,6 +43,41 @@ public sealed class TabStateFileTests : IDisposable
         Assert.Equal(2, states.Count);
         Assert.Equal(new TabState(TabMark.Working, TabAttention.None), states[Working]);
         Assert.Equal(new TabState(TabMark.Idle, TabAttention.Approval), states[Finished]);
+    }
+
+    /// <summary>The prompt Claude Code suggests goes with its tab's state; a blank one reads as none.</summary>
+    [Fact]
+    public async Task Carries_the_suggested_prompt()
+    {
+        TabStateFile file = new(_folder.File("tab-states.json"));
+
+        file.Publish(new Dictionary<TabId, TabState>
+        {
+            [Finished] = new(TabMark.Idle, TabAttention.None, Suggestion: "meteo varennes sur 3 jours"),
+            [Working] = new(TabMark.Idle, TabAttention.None, Suggestion: "  "),
+        });
+        IReadOnlyDictionary<TabId, TabState> states = await file.ReadAsync();
+
+        Assert.Equal(("meteo varennes sur 3 jours", (string?)null), (states[Finished].Suggestion, states[Working].Suggestion));
+    }
+
+    /// <summary>
+    /// A suggestion longer than the limit, as a file written by hand or a damaged bridge could hold, is read cut to the
+    /// limit, never inside a character written on two code units.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Cuts_a_suggestion_too_long_on_a_character(int shift)
+    {
+        string path = _folder.File("tab-states.json");
+        string suggestion = new string('x', TabState.MaxSuggestionLength - 1 - shift) + string.Concat(Enumerable.Repeat("😀", 10));
+        File.WriteAllText(path, JsonSerializer.Serialize(new { tabs = new[] { new { tab = Finished.ToString(), mark = "Idle", attention = "None", suggestion } } }));
+
+        string read = (await new TabStateFile(path).ReadAsync())[Finished].Suggestion!;
+
+        Assert.InRange(read.Length, TabState.MaxSuggestionLength - 1, TabState.MaxSuggestionLength);
+        Assert.False(char.IsHighSurrogate(read[^1]));
     }
 
     /// <summary>How full a tab's context is goes with its state, and marks it from 60 %.</summary>

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using ClaudeSessions.Adapters.Transcripts.Dto;
 using ClaudeSessions.Core.Transcripts.Domain;
@@ -22,11 +23,13 @@ internal static partial class ConversationMapper
     /// <summary>Turns the active branch into conversation entries.</summary>
     /// <param name="branch">The active branch, oldest first.</param>
     /// <param name="all">Every message line, in file order, to find reply blocks and tool results off the chain.</param>
+    /// <param name="includeSidechain">True to read a subagent's own transcript, whose lines are all sidechain ones; a
+    /// session's transcript leaves them out.</param>
     /// <returns>The entries, oldest first.</returns>
-    public static IReadOnlyList<ConversationEntry> Map(IReadOnlyList<TranscriptRecord> branch, IReadOnlyList<TranscriptRecord> all)
+    public static IReadOnlyList<ConversationEntry> Map(IReadOnlyList<TranscriptRecord> branch, IReadOnlyList<TranscriptRecord> all, bool includeSidechain = false)
     {
-        Dictionary<string, ToolResult> results = ToolResults(all);
-        Dictionary<string, List<TranscriptRecord>> replies = ReplyLines(branch, all);
+        Dictionary<string, TranscriptRecord> results = ToolResults(all, includeSidechain);
+        Dictionary<string, List<TranscriptRecord>> replies = ReplyLines(branch, all, includeSidechain);
         HashSet<string> shown = new(StringComparer.Ordinal);
         List<ConversationEntry> entries = [];
         foreach (TranscriptRecord record in branch)
@@ -38,7 +41,7 @@ internal static partial class ConversationMapper
                 TranscriptLineParser.System => FromSystem(record),
                 // A message typed while Claude works is recorded as a queued_command attachment, not a user line; a
                 // subagent's report handed over mid-turn is one too, flagged isMeta like the user line it is otherwise.
-                _ when record.AttachmentType == TranscriptLineParser.QueuedCommand && !record.IsSidechain && !record.IsMeta && record.Text is { Length: > 0 } queued => Classify(record.Timestamp, queued),
+                _ when record.AttachmentType == TranscriptLineParser.QueuedCommand && (includeSidechain || !record.IsSidechain) && !record.IsMeta && record.Text is { Length: > 0 } queued => Classify(record.Timestamp, queued),
                 _ => null,
             };
             if (entry is not null)
@@ -97,21 +100,53 @@ internal static partial class ConversationMapper
         return content[start..end].Trim();
     }
 
-    private static Dictionary<string, ToolResult> ToolResults(IReadOnlyList<TranscriptRecord> all)
+    // The line that answers each call, by the call's id: its result block, and what Claude Code recorded with it.
+    private static Dictionary<string, TranscriptRecord> ToolResults(IReadOnlyList<TranscriptRecord> all, bool includeSidechain)
     {
-        Dictionary<string, ToolResult> results = new(StringComparer.Ordinal);
-        foreach (TranscriptRecord record in all.Where(r => r.Kind == TranscriptLineParser.User && !r.IsSidechain))
+        Dictionary<string, TranscriptRecord> results = new(StringComparer.Ordinal);
+        foreach (TranscriptRecord record in all.Where(r => r.Kind == TranscriptLineParser.User && (includeSidechain || !r.IsSidechain)))
         {
             foreach (TranscriptBlock block in record.Blocks.Where(b => b.Type == "tool_result" && b.ToolUseId.Length > 0))
             {
-                results[block.ToolUseId] = new ToolResult(Plain(block.Text), block.IsError, record.Patch);
+                results[block.ToolUseId] = record;
             }
         }
         return results;
     }
 
+    // A call with its result once it came, and, for a call that started or messaged a subagent, the agent's id.
+    private static ToolCall CallOf(TranscriptBlock block, Dictionary<string, TranscriptRecord> results)
+    {
+        if (!results.TryGetValue(block.ToolUseId, out TranscriptRecord? answer))
+        {
+            return new ToolCall(block.ToolUseId, block.Name, block.Input, null, MessagedAgentId: MessagedAgentOf(block));
+        }
+        TranscriptBlock result = answer.Blocks.First(b => b.Type == "tool_result" && b.ToolUseId == block.ToolUseId);
+        return new ToolCall(block.ToolUseId, block.Name, block.Input, new ToolResult(Plain(result.Text), result.IsError, answer.Patch),
+            answer.AgentId, answer.AgentInBackground, MessagedAgentOf(block));
+    }
+
+    // SendMessage names its addressee in "to": an agent by its id, or a session by its name, which is not an agent's.
+    private static string? MessagedAgentOf(TranscriptBlock block)
+    {
+        if (block.Name != "SendMessage" || block.Input.Length == 0)
+        {
+            return null;
+        }
+        try
+        {
+            using JsonDocument input = JsonDocument.Parse(block.Input);
+            return input.RootElement.ValueKind == JsonValueKind.Object && input.RootElement.TryGetProperty("to", out JsonElement to)
+                && to.ValueKind == JsonValueKind.String && AgentIds.IsAgentId(to.GetString()) ? to.GetString() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     // Every line of each reply the branch passes through, even lines the chain skips.
-    private static Dictionary<string, List<TranscriptRecord>> ReplyLines(IReadOnlyList<TranscriptRecord> branch, IReadOnlyList<TranscriptRecord> all)
+    private static Dictionary<string, List<TranscriptRecord>> ReplyLines(IReadOnlyList<TranscriptRecord> branch, IReadOnlyList<TranscriptRecord> all, bool includeSidechain)
     {
         HashSet<string> ids = new(
             branch.Where(r => r.Kind == TranscriptLineParser.Assistant && r.MessageId is not null).Select(r => r.MessageId!),
@@ -120,7 +155,7 @@ internal static partial class ConversationMapper
         HashSet<string> seen = new(StringComparer.Ordinal);
         foreach (TranscriptRecord record in all)
         {
-            if (record.Kind != TranscriptLineParser.Assistant || record.IsSidechain || record.MessageId is null
+            if (record.Kind != TranscriptLineParser.Assistant || (record.IsSidechain && !includeSidechain) || record.MessageId is null
                 || !ids.Contains(record.MessageId) || !seen.Add(record.Uuid))
             {
                 continue;
@@ -138,7 +173,7 @@ internal static partial class ConversationMapper
     private static AssistantMessage? Reply(
         TranscriptRecord record,
         Dictionary<string, List<TranscriptRecord>> replies,
-        Dictionary<string, ToolResult> results,
+        Dictionary<string, TranscriptRecord> results,
         HashSet<string> shown)
     {
         IReadOnlyList<TranscriptRecord> lines = [record];
@@ -157,7 +192,7 @@ internal static partial class ConversationMapper
             {
                 "text" when block.Text.Trim().Length > 0 => new AssistantText(block.Text),
                 "thinking" when block.Text.Trim().Length > 0 => new AssistantThinking(block.Text),
-                "tool_use" => new ToolCall(block.ToolUseId, block.Name, block.Input, results.GetValueOrDefault(block.ToolUseId)),
+                "tool_use" => CallOf(block, results),
                 _ => null,
             };
             if (converted is not null)
@@ -229,8 +264,19 @@ internal static partial class ConversationMapper
                 Plain(string.Join("\n", new[] { tags.GetValueOrDefault("bash-stdout", ""), tags.GetValueOrDefault("bash-stderr", "") }.Where(s => s.Length > 0)))),
             "local-command-stdout" => new CommandOutput(timestamp, Plain(tags.GetValueOrDefault("local-command-stdout", ""))),
             "local-command-caveat" or "system-reminder" => null,
+            "task-notification" => TaskNotice(timestamp, text),
             _ => new Notice(timestamp, StripTags(text)),
         };
+    }
+
+    // The end of background tasks: the subagents it names, by id, and what became of them. A shell's or a workflow's
+    // end names none and stays a plain notice.
+    private static Notice TaskNotice(DateTimeOffset? timestamp, string text)
+    {
+        List<string> agents = [.. TaskId().Matches(text).Select(match => match.Groups["id"].Value).Where(AgentIds.IsAgentId).Distinct(StringComparer.Ordinal)];
+        return agents.Count == 0
+            ? new Notice(timestamp, StripTags(text))
+            : new Notice(timestamp, StripTags(text), agents, TaskStatus().Match(text) is { Success: true } status ? status.Groups["status"].Value : null);
     }
 
     // A subagent's report starts with a frame warning that it is model output, up to "The report follows:", then
@@ -246,7 +292,8 @@ internal static partial class ConversationMapper
                 body = body[(follows + ReportFollows.Length)..];
             }
             body = ReportIndent().Replace(body, "");
-            return new AgentMessage(timestamp, "", body.Trim());
+            Match from = SenderId().Match(frame.Groups["attributes"].Value);
+            return new AgentMessage(timestamp, "", body.Trim(), from.Success && AgentIds.IsAgentId(from.Groups["id"].Value) ? from.Groups["id"].Value : null);
         }
         Match name = SenderName().Match(frame.Groups["attributes"].Value);
         return new AgentMessage(timestamp, name.Success ? name.Groups["name"].Value : "", body.Trim());
@@ -281,6 +328,15 @@ internal static partial class ConversationMapper
 
     [GeneratedRegex(@"\bfrom-name=""(?<name>[^""]*)""")]
     private static partial Regex SenderName();
+
+    [GeneratedRegex(@"\bfrom=""(?<id>[^""]*)""")]
+    private static partial Regex SenderId();
+
+    [GeneratedRegex(@"<task-id>\s*(?<id>[^<\s]+)\s*</task-id>")]
+    private static partial Regex TaskId();
+
+    [GeneratedRegex(@"<status>\s*(?<status>[a-z]+)\s*</status>")]
+    private static partial Regex TaskStatus();
 
     [GeneratedRegex(@"(?m)^  ")]
     private static partial Regex ReportIndent();

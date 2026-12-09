@@ -67,6 +67,11 @@ public sealed class MainView : UserControl
     private static readonly IBrush ContextDotBrush = new SolidColorBrush(Color.FromRgb(0xF5, 0x8A, 0x1F));
     private readonly Spinner _activitySpinner = new(12) { Margin = new Thickness(0, 0, 8, 0) };
     private readonly StackPanel _activityRow = new() { Orientation = Orientation.Horizontal, IsVisible = false };
+
+    // The subagents of the shown session, under the activity line, and what was read of them; the one shown over the view.
+    private readonly AgentsPanel _agents = new();
+    private readonly AgentTracker _agentTracker = new();
+    private AgentPanelHandle? _agentPanel;
     // The Space that turned voice typing on or off, kept from the field.
     private bool _swallowSpace;
     // « Ouvrir le dossier », on a computer only.
@@ -80,7 +85,9 @@ public sealed class MainView : UserControl
     private readonly ScrollViewer _scroller = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private readonly StackPanel _entries = new() { MaxWidth = EntryView.ColumnWidth, Margin = new Thickness(16, 8, 16, 16) };
     private readonly TextBlock _activity = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, IsVisible = false, Margin = new Thickness(2, 0, 0, 6) };
-    private readonly TextBox _prompt = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 44, MaxHeight = 200, PlaceholderText = "Écrire à la session", VerticalContentAlignment = VerticalAlignment.Center, FontSize = Look.BodySize };
+    private readonly TextBox _prompt = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 44, MaxHeight = 200, PlaceholderText = Wording.WriteToSession, VerticalContentAlignment = VerticalAlignment.Center, FontSize = Look.BodySize };
+    // Puts in the field the prompt Claude Code suggests, as Tab does in the terminal; shown while it suggests one.
+    private readonly Button _takeSuggestion = new() { Content = Wording.TakeSuggestion, FontSize = Look.CaptionSize, Margin = new Thickness(0, 4, 0, 0), IsVisible = false };
     private readonly Button _send = Icons.Button(Icons.Send, "Envoyer");
     // Shown when a message could not go because the terminal's field held text: empties that field.
     private readonly Button _clearField = new() { Content = "Vider le champ du terminal", FontSize = Look.CaptionSize, Margin = new Thickness(0, 4, 0, 0), IsVisible = false };
@@ -169,6 +176,8 @@ public sealed class MainView : UserControl
         ((PathIcon)_stop.Content!).Width = ((PathIcon)_stop.Content!).Height = 14;
         _prompt.Classes.Add(Look.BareField);
         _clearField.Classes.Add(Look.TextButton);
+        _takeSuggestion.Classes.Add(Look.TextButton);
+        _takeSuggestion.Paint(ForegroundProperty, Palette.Accent);
         _clearField.Paint(ForegroundProperty, Palette.Accent);
         _sticky = new Border
         {
@@ -190,6 +199,7 @@ public sealed class MainView : UserControl
             _sticky.BoxShadow = BoxShadows.Parse("0 2 12 0 #40000000");
         }
         this.Paint(BackgroundProperty, Palette.Background);
+        AddHandler(AgentLink.OpenEvent, (_, args) => OpenAgent(args.AgentId));
         // On a phone, the bottom of the view follows the top of the keyboard, so the field stays in sight.
         if (Look.IsDesktop)
         {
@@ -241,7 +251,12 @@ public sealed class MainView : UserControl
         {
             top.BackRequested += (_, args) =>
             {
-                if (_narrow && _conversationPane.IsVisible)
+                if (_agentPanel is AgentPanelHandle open)
+                {
+                    open.Close();
+                    args.Handled = true;
+                }
+                else if (_narrow && _conversationPane.IsVisible)
                 {
                     ShowList();
                     args.Handled = true;
@@ -438,7 +453,11 @@ public sealed class MainView : UserControl
         _conversationPane.Children.Add(bar);
 
         _send.Click += async (_, _) => await SendAsync().ConfigureAwait(true);
-        _prompt.TextChanged += (_, _) => UpdateSend();
+        _prompt.TextChanged += (_, _) =>
+        {
+            UpdateSend();
+            ShowSuggestion();
+        };
         _prompt.AddHandler(KeyDownEvent, OnPromptKey, RoutingStrategies.Tunnel);
         _prompt.AddHandler(TextInputEvent, OnPromptTextInput, RoutingStrategies.Tunnel);
         _stop.Click += async (_, _) => await StopAsync().ConfigureAwait(true);
@@ -470,12 +489,15 @@ public sealed class MainView : UserControl
         _activityRow.Children.Add(_activitySpinner);
         _activityRow.Children.Add(_activity.Paint(TextBlock.ForegroundProperty, Palette.Secondary));
         bottom.Children.Add(_activityRow);
+        bottom.Children.Add(_agents);
         bottom.Children.Add(_promptCard);
         bottom.Children.Add(_thumbnails);
         bottom.Children.Add(input);
         bottom.Children.Add(_status.Paint(TextBlock.ForegroundProperty, Palette.Secondary));
         _clearField.Click += async (_, _) => await ClearFieldAsync().ConfigureAwait(true);
         bottom.Children.Add(_clearField);
+        _takeSuggestion.Click += (_, _) => TakeSuggestion();
+        bottom.Children.Add(_takeSuggestion);
         if (Look.IsDesktop)
         {
             _statusLine.Margin = new Thickness(2, 6, 0, 0);
@@ -1230,6 +1252,7 @@ public sealed class MainView : UserControl
             _published = await services.TabStates.ReadAsync().ConfigureAwait(true);
             MarkSeen();
             PaintTabs();
+            ShowSuggestion();
         }
         catch (IOException)
         {
@@ -1341,6 +1364,8 @@ public sealed class MainView : UserControl
         _shownSession = null;
         _activity.IsVisible = false;
         _activityRow.IsVisible = false;
+        _agents.Clear();
+        _agentPanel?.Close();
         _stop.IsVisible = false;
         _clearField.IsVisible = false;
         _compaction = null;
@@ -1404,6 +1429,7 @@ public sealed class MainView : UserControl
                 ShowQueued(conversation);
                 ShowStatusLine(statusLine);
                 ShowActivity(conversation);
+                await ShowAgentsAsync(selected, conversation).ConfigureAwait(true);
             }
             else
             {
@@ -1419,6 +1445,36 @@ public sealed class MainView : UserControl
         {
             _readingConversation = false;
         }
+    }
+
+    // The subagents of the shown tab, read as little as their state allows.
+    private async Task ShowAgentsAsync(TabId tabId, Conversation? conversation)
+    {
+        if (conversation is null || _services is not ConversationServices services)
+        {
+            _agents.Clear();
+            return;
+        }
+        // Quiet tabs are left out of the published states: a tab missing from them no longer runs, unless none could be read.
+        bool alive = _published.Count == 0 || (_published.TryGetValue(tabId, out TabState? state) && state.Mark != TabMark.None);
+        IReadOnlyList<AgentRun> runs = await _agentTracker.UpdateAsync(services.Transcripts, conversation, alive, DateTimeOffset.UtcNow).ConfigureAwait(true);
+        if (_selected == tabId)
+        {
+            _agents.Show(runs);
+        }
+    }
+
+    // Shows a subagent's conversation over the view, read-only, until the user goes back.
+    private void OpenAgent(string agentId)
+    {
+        if (_agentPanel is not null || _selected is not TabId tabId || _services is not ConversationServices services || !_current.TryGetValue(tabId, out ConversationTab? tab))
+        {
+            return;
+        }
+        SessionId session = tab.Session;
+        AgentPanelHandle handle = AgentPanel.Show(_root, Wording.AgentHeader(tab.Title, _agentTracker.MetaOf(agentId), agentId), () => services.Transcripts.ReadAgentAsync(session, agentId));
+        _agentPanel = handle;
+        _ = handle.Closed.ContinueWith(_ => Dispatcher.UIThread.Post(() => _agentPanel = null), TaskScheduler.Default);
     }
 
     // The activity line of the shown tab; a compaction under way, which the transcript does not show, comes first.
@@ -1867,6 +1923,11 @@ public sealed class MainView : UserControl
         {
             return;
         }
+        if (e.Key == Key.Tab && e.KeyModifiers == KeyModifiers.None && TakeSuggestion())
+        {
+            e.Handled = true;
+            return;
+        }
         // On a phone, the keyboard's Enter writes a new line; the button sends.
         if (e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift) && !OperatingSystem.IsAndroid())
         {
@@ -1878,6 +1939,33 @@ public sealed class MainView : UserControl
             e.Handled = true;
             _ = PasteAsync();
         }
+    }
+
+    // The prompt Claude Code suggests in the selected tab's empty field, null when it suggests none.
+    private string? Suggestion()
+    {
+        return _selected is TabId tabId && _published.TryGetValue(tabId, out TabState? state) && state.Mark == TabMark.Idle ? state.Suggestion : null;
+    }
+
+    // Shows the suggestion faint in the empty field, where the terminal shows it, with the button that takes it.
+    private void ShowSuggestion()
+    {
+        string? suggestion = string.IsNullOrEmpty(_prompt.Text) ? Suggestion() : null;
+        _prompt.PlaceholderText = suggestion ?? Wording.WriteToSession;
+        _takeSuggestion.IsVisible = suggestion is not null;
+    }
+
+    // Puts the suggestion in the empty field, without sending it, so that it can be changed first.
+    private bool TakeSuggestion()
+    {
+        if (!string.IsNullOrEmpty(_prompt.Text) || Suggestion() is not string suggestion)
+        {
+            return false;
+        }
+        _prompt.Text = suggestion;
+        _prompt.CaretIndex = suggestion.Length;
+        _prompt.Focus();
+        return true;
     }
 
     // Space in the empty field turns Windows' voice typing on, as in Claude Code and the WPF app; it stays on after a

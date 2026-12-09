@@ -92,6 +92,100 @@ public sealed class JsonlTranscriptSource : ITranscriptSource
         return Task.Run(() => Read(session, _recent, path => new TranscriptLog(_files, path, RecentBytes, RecentRecords), RecentConversation, skipWhenSnapshot: true));
     }
 
+    /// <summary>Largest meta file of a subagent read.</summary>
+    public const int MaxMetaBytes = 64 * 1024;
+
+    // Most subagent tails kept in memory; the oldest read leaves first.
+    private const int MaxAgentTails = 32;
+
+    private readonly Dictionary<string, Cached> _agentFull = [];
+    private readonly Dictionary<string, Cached> _agentRecent = [];
+
+    /// <inheritdoc />
+    public Task<Conversation?> ReadAgentAsync(SessionId session, string agentId)
+    {
+        return Task.Run(() => ReadAgent(session, agentId, _agentFull, recent: false));
+    }
+
+    /// <inheritdoc />
+    public Task<Conversation?> ReadAgentRecentAsync(SessionId session, string agentId)
+    {
+        return Task.Run(() => ReadAgent(session, agentId, _agentRecent, recent: true));
+    }
+
+    /// <inheritdoc />
+    public Task<AgentMeta?> ReadAgentMetaAsync(SessionId session, string agentId)
+    {
+        return Task.Run(() =>
+        {
+            try
+            {
+                return AgentPath(session, agentId, ".meta.json") is string path && _files.Read(path, 0, MaxMetaBytes) is { ReachesEnd: true } slice
+                    ? AgentMetaReader.Read(slice.Data, slice.LastWrite)
+                    : null;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        });
+    }
+
+    // A subagent's transcript, read whole or from its end; only the agent whose view is open is kept whole.
+    private Conversation? ReadAgent(SessionId session, string agentId, Dictionary<string, Cached> cache, bool recent)
+    {
+        lock (_gate)
+        {
+            try
+            {
+                string key = session + "/" + agentId;
+                if (!cache.TryGetValue(key, out Cached? cached) || !cached.Log.Refresh())
+                {
+                    cache.Remove(key);
+                    if (AgentPath(session, agentId, Extension) is not string path)
+                    {
+                        return null;
+                    }
+                    TranscriptLog log = recent ? new TranscriptLog(_files, path, RecentBytes, RecentRecords) : new TranscriptLog(_files, path);
+                    if (!log.Refresh())
+                    {
+                        return null;
+                    }
+                    if (!recent || cache.Count >= MaxAgentTails)
+                    {
+                        cache.Clear();
+                    }
+                    cached = new Cached(log);
+                    cache[key] = cached;
+                }
+                if (cached.Conversation is null || cached.Version != cached.Log.Version)
+                {
+                    IReadOnlyList<Dto.TranscriptRecord> records = cached.Log.Records;
+                    IReadOnlyList<Dto.TranscriptRecord> branch = recent ? records : ActiveBranch.Resolve(records, includeSidechain: true);
+                    cached.Conversation = new Conversation(session, ConversationMapper.Map(branch, records, includeSidechain: true), [], cached.Log.LastWrite);
+                    cached.Version = cached.Log.Version;
+                }
+                return cached.Conversation;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+    }
+
+    // A subagent's files sit in a folder named after the session, beside its transcript:
+    // <session>/subagents/agent-<id>.jsonl and .meta.json. The id is checked before it goes into a path.
+    private string? AgentPath(SessionId session, string agentId, string extension)
+    {
+        if (!AgentIds.IsAgentId(agentId) || Find(session) is not string transcript)
+        {
+            return null;
+        }
+        char separator = transcript.Contains('\\', StringComparison.Ordinal) ? '\\' : '/';
+        return transcript[..^Extension.Length] + separator + "subagents" + separator + "agent-" + agentId + extension;
+    }
+
     private static Conversation FullConversation(SessionId session, TranscriptLog log)
     {
         return new Conversation(session, ConversationMapper.Map(ActiveBranch.Resolve(log.Records), log.Records), ConversationMapper.Skills(log.Records), log.LastWrite, log.QueuedSince, log.Queued);

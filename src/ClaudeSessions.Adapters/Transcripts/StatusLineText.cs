@@ -273,7 +273,22 @@ public static partial class StatusLineText
             AddText(parts, run[position..], style, ref wordSeen);
             start = end;
         }
+        SwapWhenAhead(parts);
         return parts;
+    }
+
+    // In « Session: 41% (30%) » the first gauge is the use and the second the time elapsed of its window: when the use
+    // is ahead, the time elapsed is drawn larger, the use smaller.
+    private static void SwapWhenAhead(List<StatusPart> parts)
+    {
+        int first = parts.FindIndex(part => part is StatusGauge { Labeled: true });
+        int second = first < 0 ? -1 : parts.FindIndex(first + 1, part => part is StatusGauge);
+        if (second < 0 || parts[first] is not StatusGauge use || parts[second] is not StatusGauge time || use.Percent <= time.Percent)
+        {
+            return;
+        }
+        parts[first] = use with { Labeled = false };
+        parts[second] = time with { Labeled = true };
     }
 
     private static void AddText(List<StatusPart> parts, string text, Style style, ref bool wordSeen)

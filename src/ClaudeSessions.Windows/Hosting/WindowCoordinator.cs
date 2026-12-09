@@ -49,6 +49,10 @@ internal sealed class WindowCoordinator : ITabVisibility
     private readonly StatusLineFiles _statusLines;
     private readonly DispatcherTimer _contextTimer;
     private Dictionary<SessionId, int> _contexts = [];
+    // The prompt Claude Code suggests in each waiting tab's field, read off its screen, published with the tab states.
+    private static readonly TimeSpan SuggestionPeriod = TimeSpan.FromSeconds(2);
+    private readonly PromptSuggestions _suggestions = new();
+    private readonly DispatcherTimer _suggestionTimer;
     private bool _readingContexts;
     private bool _synchronizing;
     private bool _updating;
@@ -82,6 +86,32 @@ internal sealed class WindowCoordinator : ITabVisibility
         _statusLines = new StatusLineFiles(settings.StatusLinesDirectory);
         _contextTimer = new DispatcherTimer { Interval = ContextPeriod };
         _contextTimer.Tick += async (_, _) => await ReadContextsAsync().ConfigureAwait(true);
+        _suggestionTimer = new DispatcherTimer { Interval = SuggestionPeriod };
+        _suggestionTimer.Tick += (_, _) => ReadSuggestions();
+    }
+
+    /// <summary>Gets the prompt Claude Code suggests in a tab's empty field, which only a waiting tab has.</summary>
+    /// <param name="tabId">The tab.</param>
+    /// <param name="mark">What the tab does now.</param>
+    /// <returns>The suggestion; null when it works or shows none.</returns>
+    public string? SuggestionOf(TabId tabId, TabMark mark)
+    {
+        return _suggestions.Shown(tabId, mark);
+    }
+
+    // Reads the suggestion on the screen of every waiting tab, then publishes the states again when one changed.
+    private void ReadSuggestions()
+    {
+        Dictionary<TabId, string?> read = [];
+        foreach (KeyValuePair<TabId, string?> suggestion in _views.Values.SelectMany(view => view.ReadSuggestions()))
+        {
+            read[suggestion.Key] = suggestion.Value;
+        }
+        _suggestions.Keep(_views.Values.SelectMany(view => view.Model.Tabs).Select(tab => tab.Id).ToHashSet());
+        if (_suggestions.Update(read))
+        {
+            PublishTabStates();
+        }
     }
 
     /// <summary>Gets the share of the context window a session used when last read; null when unknown.</summary>
@@ -143,6 +173,7 @@ internal sealed class WindowCoordinator : ITabVisibility
         }
         _timer.Start();
         _contextTimer.Start();
+        _suggestionTimer.Start();
         _ = ReadContextsAsync();
     }
 

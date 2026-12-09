@@ -10,20 +10,21 @@ namespace ClaudeSessions.Adapters.Transcripts;
 /// second child, and the abandoned replies stay in the file. The active branch is the chain
 /// that ends at the last line written. A compaction boundary has no parent but names the last
 /// line before it (logicalParentUuid), so the history before a compaction stays reachable.
-/// Subagent lines (sidechains) are left out.
+/// Subagent lines (sidechains) are left out of a session's transcript; a subagent's own transcript is all of them.
 /// </summary>
 internal static class ActiveBranch
 {
     /// <summary>Picks the active branch of a transcript.</summary>
     /// <param name="records">Every message line, in file order.</param>
+    /// <param name="includeSidechain">True to read a subagent's own transcript, whose lines are all sidechain ones.</param>
     /// <returns>The lines of the active branch, oldest first.</returns>
-    public static IReadOnlyList<TranscriptRecord> Resolve(IReadOnlyList<TranscriptRecord> records)
+    public static IReadOnlyList<TranscriptRecord> Resolve(IReadOnlyList<TranscriptRecord> records, bool includeSidechain = false)
     {
         Dictionary<string, TranscriptRecord> byUuid = new(StringComparer.Ordinal);
         TranscriptRecord? leaf = null;
         foreach (TranscriptRecord record in records)
         {
-            if (record.IsSidechain)
+            if (record.IsSidechain && !includeSidechain)
             {
                 continue;
             }

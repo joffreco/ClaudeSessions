@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ClaudeSessions.Adapters.Files;
+using ClaudeSessions.Core.Application;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Interfaces;
 using ClaudeSessions.Core.Transcripts.Interfaces;
@@ -12,7 +13,8 @@ using ClaudeSessions.Core.Transcripts.Interfaces;
 namespace ClaudeSessions.Adapters;
 
 /// <summary>
-/// The state of ClaudeSessions' tabs in one JSON file, <c>{"tabs":[{"tab":…,"mark":…,"attention":…,"context":…}]}</c>:
+/// The state of ClaudeSessions' tabs in one JSON file,
+/// <c>{"tabs":[{"tab":…,"mark":…,"attention":…,"context":…,"suggestion":…}]}</c>:
 /// ClaudeSessions writes it whenever a state changes, every Conversations reads it, here or through the bridge.
 /// </summary>
 public sealed class TabStateFile : ITabStatePublisher, ITabStateSource
@@ -46,7 +48,7 @@ public sealed class TabStateFile : ITabStatePublisher, ITabStateSource
         Document document = new([.. states
             .Where(state => state.Value != TabState.Quiet)
             .OrderBy(state => state.Key.ToString(), StringComparer.Ordinal)
-            .Select(state => new Entry(state.Key.ToString(), state.Value.Mark.ToString(), state.Value.Attention.ToString(), Context: state.Value.ContextPercent))]);
+            .Select(state => new Entry(state.Key.ToString(), state.Value.Mark.ToString(), state.Value.Attention.ToString(), Context: state.Value.ContextPercent, Suggestion: state.Value.Suggestion))]);
         string json = JsonSerializer.Serialize(document, SerializerOptions);
         lock (_gate)
         {
@@ -99,7 +101,8 @@ public sealed class TabStateFile : ITabStatePublisher, ITabStateSource
                         : entry.Working == true ? TabMark.Working
                         : TabMark.None;
                     int? context = entry.Context is >= 0 and <= 100 ? entry.Context : null;
-                    states[tabId] = new TabState(mark, attention, context);
+                    string? suggestion = string.IsNullOrWhiteSpace(entry.Suggestion) ? null : PromptSuggestions.Cut(entry.Suggestion);
+                    states[tabId] = new TabState(mark, attention, context, suggestion);
                 }
             }
         }
@@ -112,5 +115,5 @@ public sealed class TabStateFile : ITabStatePublisher, ITabStateSource
 
     private sealed record Document(IReadOnlyList<Entry>? Tabs);
 
-    private sealed record Entry(string? Tab, string? Mark, string? Attention, bool? Working = null, int? Context = null);
+    private sealed record Entry(string? Tab, string? Mark, string? Attention, bool? Working = null, int? Context = null, string? Suggestion = null);
 }

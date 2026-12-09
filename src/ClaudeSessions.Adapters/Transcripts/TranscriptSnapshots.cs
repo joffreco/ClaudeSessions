@@ -25,7 +25,7 @@ public sealed class TranscriptSnapshots
     public static readonly TimeSpan Expiry = TimeSpan.FromDays(7);
 
     // Bump whenever what is written changes: an older snapshot is then ignored and read again.
-    private const int FormatVersion = 2;
+    private const int FormatVersion = 3;
     private const string Magic = "CSTS";
     private const string Extension = ".snapshot";
     private const string TailMagic = "CSTL";
@@ -356,6 +356,8 @@ public sealed class TranscriptSnapshots
         {
             writer.Write(duration);
         }
+        WriteOptional(writer, record.AgentId);
+        writer.Write(record.AgentInBackground);
     }
 
     private static TranscriptRecord ReadRecord(BinaryReader reader)
@@ -395,8 +397,10 @@ public sealed class TranscriptSnapshots
         string stopReason = reader.ReadString();
         int outputTokens = reader.ReadInt32();
         long? durationMs = reader.ReadBoolean() ? reader.ReadInt64() : null;
+        string? agentId = ReadOptional(reader);
+        bool agentInBackground = reader.ReadBoolean();
         return new TranscriptRecord(kind, uuid, parentUuid, logicalParentUuid, isSidechain, isMeta, isCompactSummary, subtype, messageId, timestamp, text, blocks,
-            attachmentType, skillNames, isInitialListing, patch, stopReason, outputTokens, durationMs);
+            attachmentType, skillNames, isInitialListing, patch, stopReason, outputTokens, durationMs, agentId, agentInBackground);
     }
 
     private static void WriteOptional(BinaryWriter writer, string? value)

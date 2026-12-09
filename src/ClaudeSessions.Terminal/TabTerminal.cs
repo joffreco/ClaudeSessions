@@ -316,6 +316,16 @@ public sealed class TabTerminal : Border
         }
     }
 
+    /// <summary>The prompt Claude Code suggests, faint, in its empty field.</summary>
+    /// <returns>The suggestion; null when the field holds text or shows none.</returns>
+    public string? PromptSuggestion()
+    {
+        lock (_tapLock)
+        {
+            return ClaudePromptField.Suggestion(_screen);
+        }
+    }
+
     // The last rows of the screen that hold something, for the journal.
     private string ScreenEnd()
     {

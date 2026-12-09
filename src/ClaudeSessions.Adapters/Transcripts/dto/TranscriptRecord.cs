@@ -24,6 +24,8 @@ namespace ClaudeSessions.Adapters.Transcripts.Dto;
 /// <param name="StopReason">For an assistant line, why the model stopped, such as end_turn or tool_use; empty otherwise.</param>
 /// <param name="OutputTokens">For an assistant line, the tokens the model wrote for its reply so far; 0 otherwise.</param>
 /// <param name="DurationMs">For a turn_duration system line, how long the turn took, in milliseconds; null otherwise.</param>
+/// <param name="AgentId">For the tool result of a call that started a subagent (an Agent call, or a skill forked into an agent), the agent's id; null otherwise.</param>
+/// <param name="AgentInBackground">For such a tool result, true when the agent runs in the background, its result coming later.</param>
 public sealed record TranscriptRecord(
     string Kind,
     string Uuid,
@@ -43,4 +45,6 @@ public sealed record TranscriptRecord(
     IReadOnlyList<DiffHunk>? Patch = null,
     string StopReason = "",
     int OutputTokens = 0,
-    long? DurationMs = null);
+    long? DurationMs = null,
+    string? AgentId = null,
+    bool AgentInBackground = false);

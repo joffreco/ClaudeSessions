@@ -28,7 +28,9 @@ public sealed record StatusText(string Text, StatusColor? Color, bool Dim) : Sta
 /// <param name="Percent">The value, from 0 to 100.</param>
 /// <param name="Text">The text it was written as, such as <c>45%</c> or <c>(78%)</c>.</param>
 /// <param name="Color">Its color, or null for the default one.</param>
-/// <param name="Labeled">True when a word precedes it in its segment, such as <c>Smart 7%</c>: the main gauge of that segment.</param>
+/// <param name="Labeled">True for the gauge of its segment drawn larger: the first one after a word, such as
+/// <c>Smart 7%</c>; but in <c>Session: 41% (30%)</c>, where the use is ahead of the time elapsed, the second one,
+/// so that the time elapsed stands out.</param>
 public sealed record StatusGauge(int Percent, string Text, StatusColor? Color, bool Labeled) : StatusPart(Color);
 
 /// <summary>A color of a status line.</summary>

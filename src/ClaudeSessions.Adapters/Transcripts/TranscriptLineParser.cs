@@ -152,7 +152,28 @@ internal static class TranscriptLineParser
             Patch: Patch(root),
             StopReason: stopReason,
             OutputTokens: outputTokens,
-            DurationMs: root.TryGetProperty("durationMs", out JsonElement duration) && duration.ValueKind == JsonValueKind.Number && duration.TryGetInt64(out long milliseconds) ? milliseconds : null);
+            DurationMs: root.TryGetProperty("durationMs", out JsonElement duration) && duration.ValueKind == JsonValueKind.Number && duration.TryGetInt64(out long milliseconds) ? milliseconds : null,
+            AgentId: AgentIdOf(root),
+            AgentInBackground: AgentInBackground(root));
+    }
+
+    // toolUseResult of a call that started a subagent: an Agent call, or a skill forked into an agent.
+    private static string? AgentIdOf(JsonElement root)
+    {
+        return root.TryGetProperty("toolUseResult", out JsonElement result) && result.ValueKind == JsonValueKind.Object
+            && OptionalText(result, "agentId") is string id && AgentIds.IsAgentId(id) ? id : null;
+    }
+
+    // A background agent's launch says isAsync; a skill forked into an agent says background.
+    private static bool AgentInBackground(JsonElement root)
+    {
+        return root.TryGetProperty("toolUseResult", out JsonElement result) && result.ValueKind == JsonValueKind.Object
+            && (IsTrue(result, "isAsync") || IsTrue(result, "background"));
+    }
+
+    private static bool IsTrue(JsonElement element, string name)
+    {
+        return element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.True;
     }
 
     // toolUseResult of an Edit or a Write: structuredPatch holds the hunks of a change; a Write that

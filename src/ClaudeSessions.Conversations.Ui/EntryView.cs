@@ -402,6 +402,10 @@ internal static class EntryView
         {
             panel.Children.Add(new TextBlock { Text = "en cours…", Margin = new Thickness(0, 4, 0, 0) }.Paint(TextBlock.ForegroundProperty, Palette.Secondary));
         }
+        if (call.AgentId is string agentId)
+        {
+            panel.Children.Add(AgentLink.Button(agentId));
+        }
         return panel;
     }
 

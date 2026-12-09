@@ -59,7 +59,7 @@ internal static class Snapshot
             if (ticks == 7 && rewind)
             {
                 // "/rewind" never leaves the app: it opens the dialog, the one to look at.
-                TextBox? field = window.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(candidate => candidate.PlaceholderText == "Écrire à la session");
+                TextBox? field = window.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(candidate => candidate.AcceptsReturn);
                 Button? send = window.GetVisualDescendants().OfType<Button>().FirstOrDefault(candidate => AutomationProperties.GetName(candidate) == "Envoyer");
                 if (field is not null && send is not null)
                 {

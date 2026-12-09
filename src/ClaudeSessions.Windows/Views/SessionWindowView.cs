@@ -123,12 +123,27 @@ internal sealed class SessionWindowView : Window
         .Select(tab => tab.DisplayTitle);
 
     /// <summary>The state of each tab as this window paints it, published for Conversations.</summary>
-    public IEnumerable<KeyValuePair<TabId, TabState>> TabStates => Model.Tabs.Select(tab => KeyValuePair.Create(tab.Id, new TabState(
-        _lifecycle.Signals.StatusOf(tab.Id) is not SessionTitle status || status.Status is null ? TabMark.None
+    public IEnumerable<KeyValuePair<TabId, TabState>> TabStates => Model.Tabs.Select(tab =>
+    {
+        TabMark mark = MarkOf(tab.Id);
+        return KeyValuePair.Create(tab.Id, new TabState(mark, _lifecycle.Signals.AttentionOf(tab.Id), _coordinator.ContextPercentOf(tab.SessionId), _coordinator.SuggestionOf(tab.Id, mark)));
+    });
+
+    /// <summary>Reads the prompt Claude Code suggests on the screen of each waiting tab.</summary>
+    /// <returns>The suggestion of each waiting tab that runs; null when its field shows none.</returns>
+    public IEnumerable<KeyValuePair<TabId, string?>> ReadSuggestions()
+    {
+        return Model.Tabs
+            .Where(tab => MarkOf(tab.Id) == TabMark.Idle && _terminals.ContainsKey(tab.Id))
+            .Select(tab => KeyValuePair.Create(tab.Id, _terminals[tab.Id].PromptSuggestion()));
+    }
+
+    private TabMark MarkOf(TabId tabId)
+    {
+        return _lifecycle.Signals.StatusOf(tabId) is not SessionTitle status || status.Status is null ? TabMark.None
             : status.IsIdle ? TabMark.Idle
-            : TabMark.Working,
-        _lifecycle.Signals.AttentionOf(tab.Id),
-        _coordinator.ContextPercentOf(tab.SessionId))));
+            : TabMark.Working;
+    }
 
     /// <summary>The tabs of the window, as the quick switcher lists them.</summary>
     public IEnumerable<TabSwitchEntry> SwitchEntries => Model.Tabs.Select(tab => new TabSwitchEntry(tab.Id, tab.DisplayTitle, tab.Cwd, _lifecycle.Signals.AttentionOf(tab.Id)));

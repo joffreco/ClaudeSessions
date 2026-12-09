@@ -29,6 +29,23 @@ public sealed class StatusLineTextTests
         Assert.All(gauges, gauge => Assert.False(gauge.Labeled));
     }
 
+    /// <summary>
+    /// Of a use and the time elapsed of its window, the use is drawn larger while it is behind or level, and the time
+    /// elapsed once the use is ahead of it.
+    /// </summary>
+    [Theory]
+    [InlineData(41, 48, true)]
+    [InlineData(48, 48, true)]
+    [InlineData(60, 30, false)]
+    public void Draws_the_time_elapsed_larger_once_the_use_is_ahead(int use, int elapsed, bool useLarger)
+    {
+        string printed = $"\u001b[38;5;118mSession: {use}% ({elapsed}%)\u001b[0m";
+
+        StatusGauge[] gauges = [.. StatusLineText.Parse(printed, null)!.Rows.Single().Segments.Single().Parts.OfType<StatusGauge>()];
+
+        Assert.Equal((useLarger, !useLarger), (gauges[0].Labeled, gauges[1].Labeled));
+    }
+
     /// <summary>The 16 colors, true color, faint text and the reset are followed.</summary>
     [Fact]
     public void Follows_colors_and_faint_text()

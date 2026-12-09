@@ -313,6 +313,64 @@ internal static class Wording
         return text.ToString();
     }
 
+    /// <summary>The button and tip that open a subagent's conversation.</summary>
+    public const string OpenAgent = "Voir l'agent";
+
+    /// <summary>What the empty field shows when Claude Code suggests nothing.</summary>
+    public const string WriteToSession = "Écrire à la session";
+
+    /// <summary>The button that puts in the field the prompt Claude Code suggests, as Tab does.</summary>
+    public const string TakeSuggestion = "Prendre la suggestion";
+
+    /// <summary>The tip of the button that leaves a subagent's conversation.</summary>
+    public const string BackToConversation = "Revenir à la conversation";
+
+    /// <summary>Says that a subagent's conversation cannot be read.</summary>
+    public const string AgentUnreadable = "La conversation de cet agent ne peut pas être lue pour l'instant.";
+
+    /// <summary>A subagent's row, as the CLI lists it, such as « general-purpose  Answer review A  27 s · ↓ 74,2 k jetons ».</summary>
+    /// <param name="run">The agent.</param>
+    /// <returns>The row's text.</returns>
+    public static string AgentRow(AgentRun run)
+    {
+        List<string> facts = [];
+        if (run.Elapsed is TimeSpan elapsed)
+        {
+            facts.Add(Duration(elapsed));
+        }
+        if (run.OutputTokens > 0)
+        {
+            facts.Add("↓ " + (run.OutputTokens < 1000
+                ? string.Create(French, $"{run.OutputTokens} jetons")
+                : string.Create(French, $"{run.OutputTokens / 1000.0:0.#} k jetons")));
+        }
+        if (run.State == AgentRunState.Stopped)
+        {
+            facts.Add("arrêté");
+        }
+        string name = string.Join("  ", new[] { run.AgentType, run.Description }.Where(part => part.Length > 0));
+        return string.Join("   ", new[] { name.Length > 0 ? name : run.AgentId, string.Join(" · ", facts) }.Where(part => part.Length > 0));
+    }
+
+    /// <summary>The line that folds the last turn's agents while none runs.</summary>
+    /// <param name="count">How many agents.</param>
+    /// <param name="unfolded">True while they are shown.</param>
+    /// <returns>The line, such as « ▸ 3 agents ».</returns>
+    public static string AgentsFolded(int count, bool unfolded)
+    {
+        return (unfolded ? "▾ " : "▸ ") + (count == 1 ? "1 agent" : string.Create(French, $"{count} agents"));
+    }
+
+    /// <summary>The header of a subagent's conversation: the tab, then the agent's kind and what it does.</summary>
+    /// <param name="tabTitle">The tab's title.</param>
+    /// <param name="meta">The agent's meta; null when not read.</param>
+    /// <param name="agentId">The agent's id, shown when nothing else names it.</param>
+    /// <returns>The header.</returns>
+    public static string AgentHeader(string tabTitle, AgentMeta? meta, string agentId)
+    {
+        return string.Join(" · ", new[] { tabTitle, meta?.AgentType ?? "", meta?.Description is { Length: > 0 } description ? description : (meta is null ? agentId : "") }.Where(part => part.Length > 0));
+    }
+
     /// <summary>The word under a message waiting in Claude Code's queue.</summary>
     public const string Queued = "En attente · part à la fin du tour";
 

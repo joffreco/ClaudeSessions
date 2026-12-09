@@ -39,6 +39,21 @@ internal static class Icons
     /// <summary>A speech bubble, for a message another agent sent; drawn here, not from Fluent UI.</summary>
     public const string Message = "M5 3H15A3 3 0 0 1 18 6V12A3 3 0 0 1 15 15H9.5L5.5 18.5V15H5A3 3 0 0 1 2 12V6A3 3 0 0 1 5 3Z M5 4.5A1.5 1.5 0 0 0 3.5 6V12A1.5 1.5 0 0 0 5 13.5H7V15.2L9 13.5H15A1.5 1.5 0 0 0 16.5 12V6A1.5 1.5 0 0 0 15 4.5Z";
 
+    /// <summary>Two sparkles, for the menu of the owner's own functions; drawn here, not from Fluent UI.</summary>
+    public const string Sparkle = "M10 4C10.7 9.2 13.8 12.3 19 13C13.8 13.7 10.7 16.8 10 22C9.3 16.8 6.2 13.7 1 13C6.2 12.3 9.3 9.2 10 4Z M19 1C19.3 3.3 20.7 4.7 23 5C20.7 5.3 19.3 6.7 19 9C18.7 6.7 17.3 5.3 15 5C17.3 4.7 18.7 3.3 19 1Z";
+
+    /// <summary>An eye, for a second look; drawn here.</summary>
+    public const string Eye = "M12 5C6.5 5 2.7 9.1 1.5 12C2.7 14.9 6.5 19 12 19C17.5 19 21.3 14.9 22.5 12C21.3 9.1 17.5 5 12 5Z M12 6.6C16.3 6.6 19.5 9.7 20.7 12C19.5 14.3 16.3 17.4 12 17.4C7.7 17.4 4.5 14.3 3.3 12C4.5 9.7 7.7 6.6 12 6.6Z M12 8.5A3.5 3.5 0 1 0 12 15.5A3.5 3.5 0 1 0 12 8.5Z";
+
+    /// <summary>Two arrows meeting on a line, for a compaction; drawn here.</summary>
+    public const string Compact = "M11.25 2V7.19L9.03 4.97L7.97 6.03L12 10.06L16.03 6.03L14.97 4.97L12.75 7.19V2Z M3 11.25H21V12.75H3Z M12 13.94L7.97 17.97L9.03 19.03L11.25 16.81V22H12.75V16.81L14.97 19.03L16.03 17.97Z";
+
+    /// <summary>An arrow turning back, for going back in the conversation; drawn here.</summary>
+    public const string Undo = "M9.53 3.47L10.59 4.53L7.81 7.31H14.5A6.5 6.5 0 0 1 14.5 20.31H8V18.81H14.5A5 5 0 0 0 14.5 8.81H7.81L10.59 11.59L9.53 12.65L4.94 8.06Z";
+
+    /// <summary>A play sign in a ring, for letting Claude go on; drawn here.</summary>
+    public const string Continue = "M12 2A10 10 0 1 1 12 22A10 10 0 1 1 12 2Z M12 3.5A8.5 8.5 0 1 0 12 20.5A8.5 8.5 0 1 0 12 3.5Z M10 8.25V15.75L16 12Z";
+
     /// <summary>An icon, in the color of the text of what holds it.</summary>
     /// <param name="outline">One of the outlines of this class.</param>
     /// <param name="size">Its width and height.</param>

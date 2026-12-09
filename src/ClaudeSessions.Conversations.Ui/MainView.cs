@@ -63,6 +63,8 @@ public sealed class MainView : UserControl
     private readonly Dictionary<TabId, Spinner> _tabSpinners = [];
     private readonly Dictionary<TabId, Border> _tabBars = [];
     private readonly Dictionary<TabId, IdleMark> _tabIdleMarks = [];
+    private readonly Dictionary<TabId, Avalonia.Controls.Shapes.Ellipse> _tabContextDots = [];
+    private static readonly IBrush ContextDotBrush = new SolidColorBrush(Color.FromRgb(0xF5, 0x8A, 0x1F));
     private readonly Spinner _activitySpinner = new(12) { Margin = new Thickness(0, 0, 8, 0) };
     private readonly StackPanel _activityRow = new() { Orientation = Orientation.Horizontal, IsVisible = false };
     // The Space that turned voice typing on or off, kept from the field.
@@ -91,7 +93,7 @@ public sealed class MainView : UserControl
     private readonly Dictionary<TabId, ConversationTab> _current = [];
     private readonly Dictionary<TabId, string> _drafts = [];
     private readonly Dictionary<TabId, List<Attachment>> _draftImages = [];
-    private readonly Button _attach = Icons.Button(Icons.Attach, "Joindre des images");
+    private readonly Button _quick = Icons.Button(Icons.Sparkle, "Mes fonctions : continuer, regard neuf, compacter, revenir en arrière, joindre des images");
     private readonly WrapPanel _thumbnails = new() { Margin = new Thickness(0, 0, 0, 6), IsVisible = false };
     // The dialog of Claude Code the selected tab waits on, answered from here; drawn once per dialog, so that the
     // choices made in it stay.
@@ -152,8 +154,8 @@ public sealed class MainView : UserControl
     {
         _connect = connect;
         _back.IsVisible = false;
-        _attach.IsVisible = false;
-        _attach.Paint(ForegroundProperty, Palette.Secondary);
+        _quick.Paint(ForegroundProperty, Palette.Secondary);
+        _quick.Click += (_, _) => ShowQuickActions();
         _send.IsEnabled = false;
         _send.Classes.AddRange([Look.SendButton, "accent"]);
         ((PathIcon)_send.Content!).Width = ((PathIcon)_send.Content!).Height = 18;
@@ -215,19 +217,6 @@ public sealed class MainView : UserControl
             await RefreshTabStatesAsync().ConfigureAwait(true);
             await RefreshPromptCardAsync().ConfigureAwait(true);
         };
-        // TEMPORARY measure: the UI thread held longer than 100 ms, logged to logcat under DOTNET.
-        System.Diagnostics.Stopwatch beat = System.Diagnostics.Stopwatch.StartNew();
-        DispatcherTimer watchdog = new() { Interval = TimeSpan.FromMilliseconds(50) };
-        watchdog.Tick += (_, _) =>
-        {
-            long held = beat.ElapsedMilliseconds - 50;
-            beat.Restart();
-            if (held > 100)
-            {
-                Console.WriteLine($"[measure] UI held {held} ms");
-            }
-        };
-        watchdog.Start();
         SizeChanged += (_, e) => ApplyWidth(e.NewSize.Width);
     }
 
@@ -293,7 +282,6 @@ public sealed class MainView : UserControl
     // and the processor busy for an app nobody was looking at. Back in sight, everything is read at once.
     private void SuspendPolling()
     {
-        Console.WriteLine("[measure] polling suspended");
         _tabsTimer.Stop();
         _conversationTimer.Stop();
     }
@@ -304,7 +292,6 @@ public sealed class MainView : UserControl
         {
             return;
         }
-        Console.WriteLine("[measure] polling resumed");
         _tabsTimer.Start();
         _conversationTimer.Start();
         _ = RefreshTabsAsync();
@@ -333,7 +320,6 @@ public sealed class MainView : UserControl
         }
         _root.Children.Clear();
         _root.Children.Add(_layout);
-        _attach.IsVisible = _services.Images is not null;
         if (_folderButton is not null)
         {
             _folderButton.IsVisible = _services.WindowsPathOf is not null;
@@ -451,13 +437,12 @@ public sealed class MainView : UserControl
         _prompt.TextChanged += (_, _) => UpdateSend();
         _prompt.AddHandler(KeyDownEvent, OnPromptKey, RoutingStrategies.Tunnel);
         _prompt.AddHandler(TextInputEvent, OnPromptTextInput, RoutingStrategies.Tunnel);
-        _attach.Click += async (_, _) => await PickImagesAsync().ConfigureAwait(true);
         _stop.Click += async (_, _) => await StopAsync().ConfigureAwait(true);
-        // One rounded shape holds the field and its buttons, as in a messaging app: the paper clip on the left,
-        // Stop then the round send button on the right.
-        _attach.VerticalAlignment = VerticalAlignment.Bottom;
+        // One rounded shape holds the field and its buttons, as in a messaging app: the ✦ menu on the left, which
+        // also joins images, Stop then the round send button on the right.
+        _quick.VerticalAlignment = VerticalAlignment.Bottom;
         Grid row = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto") };
-        row.Children.Add(_attach);
+        row.Children.Add(_quick);
         Grid.SetColumn(_prompt, 1);
         row.Children.Add(_prompt);
         Grid.SetColumn(_stop, 2);
@@ -474,20 +459,13 @@ public sealed class MainView : UserControl
         _prompt.GotFocus += (_, _) => input.Paint(Border.BorderBrushProperty, Palette.Accent);
         _prompt.LostFocus += (_, _) => input.Paint(Border.BorderBrushProperty, Palette.Stroke);
         StackPanel bottom = new() { MaxWidth = EntryView.ColumnWidth, Margin = new Thickness(Look.Space3, Look.Space1, Look.Space3, Look.Space2) };
-        if (Look.IsDesktop)
-        {
-            // The WPF app's activity line: a spinner, then the words in the secondary color.
-            _activity.Margin = new Thickness(0);
-            _activity.VerticalAlignment = VerticalAlignment.Center;
-            _activityRow.Margin = new Thickness(14, 0, 0, 6);
-            _activityRow.Children.Add(_activitySpinner);
-            _activityRow.Children.Add(_activity.Paint(TextBlock.ForegroundProperty, Palette.Secondary));
-            bottom.Children.Add(_activityRow);
-        }
-        else
-        {
-            bottom.Children.Add(_activity.Paint(TextBlock.ForegroundProperty, Palette.Accent));
-        }
+        // The WPF app's activity line, on a phone too: a spinner, then the words in the secondary color.
+        _activity.Margin = new Thickness(0);
+        _activity.VerticalAlignment = VerticalAlignment.Center;
+        _activityRow.Margin = new Thickness(Look.IsDesktop ? 14 : Look.Space1, 0, 0, 6);
+        _activityRow.Children.Add(_activitySpinner);
+        _activityRow.Children.Add(_activity.Paint(TextBlock.ForegroundProperty, Palette.Secondary));
+        bottom.Children.Add(_activityRow);
         bottom.Children.Add(_promptCard);
         bottom.Children.Add(_thumbnails);
         bottom.Children.Add(input);
@@ -497,6 +475,12 @@ public sealed class MainView : UserControl
         if (Look.IsDesktop)
         {
             _statusLine.Margin = new Thickness(2, 6, 0, 0);
+        }
+        else
+        {
+            // Below the field on a phone, small and a little faded: read at a glance, never in the way.
+            _statusLine.FontSize = 11;
+            _statusLine.Opacity = 0.8;
         }
         bottom.Children.Add(_statusLine.Paint(TextBlock.ForegroundProperty, Palette.Secondary));
         DockPanel.SetDock(bottom, Dock.Bottom);
@@ -568,6 +552,71 @@ public sealed class MainView : UserControl
         {
             flyout.Items.Add(MenuEntry("Quitter", true, () => desktop.Shutdown()));
         }
+    }
+
+    // The owner's own functions: each writes its command at the start of the field, to be finished and sent, except
+    // going back, which opens its dialog. On a phone they come in a sheet from the bottom, as the phone's own
+    // actions do; on a computer in a menu above the button, each with its icon and a line of explanation.
+    private void ShowQuickActions()
+    {
+        if (!Look.IsDesktop)
+        {
+            _ = PickQuickActionAsync();
+            return;
+        }
+        MenuFlyout flyout = new() { Placement = PlacementMode.TopEdgeAlignedLeft };
+        foreach (QuickAction action in OfferedQuickActions)
+        {
+            StackPanel header = new() { Margin = new Thickness(0, 2, 0, 2) };
+            header.Children.Add(new TextBlock { Text = action.Label, FontWeight = FontWeight.Medium });
+            header.Children.Add(new TextBlock { Text = action.Detail, FontSize = Look.CaptionSize }.Paint(TextBlock.ForegroundProperty, Palette.Secondary));
+            MenuItem item = new() { Header = header, Icon = Icons.Of(action.Icon, 18), MinWidth = 320 };
+            item.Click += (_, _) => _ = RunQuickActionAsync(action);
+            flyout.Items.Add(item);
+        }
+        flyout.ShowAt(_quick);
+    }
+
+    // Joining images is offered only where this connection can send them.
+    private IReadOnlyList<QuickAction> OfferedQuickActions => QuickActions.Offered(_services?.Images is not null);
+
+    private async Task PickQuickActionAsync()
+    {
+        IReadOnlyList<QuickAction> offered = OfferedQuickActions;
+        if (await ActionSheet.PickAsync(_root, "Mes fonctions", offered).ConfigureAwait(true) is int index)
+        {
+            // The sheet gone from the screen first, so that the dialog it leads to opens on a settled view.
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            await RunQuickActionAsync(offered[index]).ConfigureAwait(true);
+        }
+    }
+
+    private async Task RunQuickActionAsync(QuickAction action)
+    {
+        if (_selected is null)
+        {
+            return;
+        }
+        if (action.Command == QuickActions.Rewind)
+        {
+            await RewindAsync(null).ConfigureAwait(true);
+            return;
+        }
+        if (action.Command == QuickActions.Attach)
+        {
+            await PickImagesAsync().ConfigureAwait(true);
+            return;
+        }
+        // « Continuer » goes at once, unless a draft waits in the field: it is then put before it, not lost.
+        if (action.Command == QuickActions.Continue && string.IsNullOrWhiteSpace(_prompt.Text))
+        {
+            _prompt.Text = QuickActions.Continue;
+            await SendAsync().ConfigureAwait(true);
+            return;
+        }
+        _prompt.Text = QuickActions.Prefill(action.Command == QuickActions.Continue ? QuickActions.Continue + " " : action.Command, _prompt.Text);
+        _prompt.CaretIndex = _prompt.Text.Length;
+        _prompt.Focus();
     }
 
     private static MenuItem MenuEntry(string header, bool enabled, Action action)
@@ -875,6 +924,7 @@ public sealed class MainView : UserControl
         _tabSpinners.Clear();
         _tabBars.Clear();
         _tabIdleMarks.Clear();
+        _tabContextDots.Clear();
         _windowMarks.Clear();
         if (tabs.Count == 0)
         {
@@ -974,12 +1024,13 @@ public sealed class MainView : UserControl
         DockPanel content = new();
         DockPanel.SetDock(dot, Dock.Left);
         content.Children.Add(dot);
+        content.Children.Add(ContextDot(tab.Id));
         content.Children.Add(texts);
         Button button = new()
         {
             Content = content,
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Left,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Padding = new Thickness(Look.Space2, Look.Space2, Look.Space3, Look.Space2),
             Margin = new Thickness(0, 1, 0, 1),
             Background = Brushes.Transparent,
@@ -1011,12 +1062,13 @@ public sealed class MainView : UserControl
         DockPanel.SetDock(mark, Dock.Left);
         content.Children.Add(bar);
         content.Children.Add(mark);
+        content.Children.Add(ContextDot(tab.Id));
         content.Children.Add(texts);
         Button button = new()
         {
             Content = content,
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Left,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Padding = new Thickness(4, 8, 6, 8),
             Margin = new Thickness(22, 0, 0, 1),
             Background = Brushes.Transparent,
@@ -1027,6 +1079,23 @@ public sealed class MainView : UserControl
         _tabIdleMarks[tab.Id] = idle;
         button.Click += async (_, _) => await SelectAsync(tab.Id).ConfigureAwait(true);
         return button;
+    }
+
+    // An orange dot at the right of a tab whose context is filling up, hidden until ClaudeSessions says so.
+    private Avalonia.Controls.Shapes.Ellipse ContextDot(TabId tabId)
+    {
+        Avalonia.Controls.Shapes.Ellipse dot = new()
+        {
+            Width = 8,
+            Height = 8,
+            Fill = ContextDotBrush,
+            Margin = new Thickness(Look.Space2, 0, Look.Space1, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            IsVisible = false,
+        };
+        DockPanel.SetDock(dot, Dock.Right);
+        _tabContextDots[tabId] = dot;
+        return dot;
     }
 
     // ClaudeSessions' colors and working dot, as it publishes them; the selected tab is shaded otherwise.
@@ -1066,6 +1135,11 @@ public sealed class MainView : UserControl
             if (_tabBars.TryGetValue(tabId, out Border? bar))
             {
                 bar.Opacity = tabId == _selected ? 1 : 0;
+            }
+            if (_tabContextDots.TryGetValue(tabId, out Avalonia.Controls.Shapes.Ellipse? contextDot))
+            {
+                contextDot.IsVisible = state is { ContextFilling: true };
+                ToolTip.SetTip(contextDot, state?.ContextPercent is int percent ? $"Contexte rempli à {percent} %" : null);
             }
         }
     }
@@ -1390,18 +1464,18 @@ public sealed class MainView : UserControl
             {
                 if (segment > 0)
                 {
-                    inlines.Add(Look.IsDesktop ? new Run("  |  ") { Foreground = Faint(null) } : new Run(" │ "));
+                    inlines.Add(new Run(Look.IsDesktop ? "  |  " : " · ") { Foreground = Faint(null) });
                 }
                 foreach (StatusPart part in segments[segment].Parts)
                 {
-                    inlines.Add(Look.IsDesktop ? DesktopInline(part) : TextInline(part));
+                    inlines.Add(PartInline(part));
                 }
             }
         }
         _statusLine.Inlines = inlines;
     }
 
-    private static Run TextInline(StatusPart part)
+    private Run TextInline(StatusPart part)
     {
         Run run = new(part switch { StatusText text => text.Text, StatusGauge gauge => gauge.Text, _ => "" });
         if (part.Color is StatusColor color)
@@ -1411,8 +1485,8 @@ public sealed class MainView : UserControl
         return run;
     }
 
-    // On a computer, the WPF app's status line: gauges as pies, dim parts and separators faint.
-    private Inline DesktopInline(StatusPart part)
+    // The WPF app's status line, on a phone too: gauges as pies, dim parts and separators faint.
+    private Inline PartInline(StatusPart part)
     {
         return part switch
         {
@@ -1423,9 +1497,21 @@ public sealed class MainView : UserControl
         };
     }
 
-    private static SolidColorBrush BrushOf(StatusColor color)
+    // The terminal's colors are chosen for a dark background: on a light one, a bright color such as yellow is
+    // darkened, hue kept, until it reads as well as the secondary text.
+    private SolidColorBrush BrushOf(StatusColor color)
     {
-        return new SolidColorBrush(Color.FromRgb(color.Red, color.Green, color.Blue));
+        double red = color.Red, green = color.Green, blue = color.Blue;
+        double luminance = ((0.2126 * red) + (0.7152 * green) + (0.0722 * blue)) / 255;
+        const double MaxOnLight = 0.42;
+        if (ActualThemeVariant != Avalonia.Styling.ThemeVariant.Dark && luminance > MaxOnLight)
+        {
+            double scale = MaxOnLight / luminance;
+            red *= scale;
+            green *= scale;
+            blue *= scale;
+        }
+        return new SolidColorBrush(Color.FromRgb((byte)red, (byte)green, (byte)blue));
     }
 
     private IBrush SecondaryBrush()
@@ -1477,7 +1563,8 @@ public sealed class MainView : UserControl
             _floor = Math.Max(0, entries.Count - Wording.MaxEntries);
             ShowHiddenNotice();
         }
-        bool changed = Update(entries);
+        // Only the entries that came since the last read fade in; a whole view drawn anew appears at once.
+        bool changed = Update(entries, reset || joins ? int.MaxValue : _shownEntries);
         _shownEntries = entries.Count;
         if (joins && !reset)
         {
@@ -1631,7 +1718,7 @@ public sealed class MainView : UserControl
         {
             int index = --_firstShown;
             bool final = Wording.IsFinal(_shownList, index);
-            Control control = EntryView.Of(_shownList[index], final);
+            Control control = EntryView.Of(_shownList[index], final, final ? Wording.QuestionOf(_shownList, index) : null);
             if (_shownList[index] is UserPrompt prompt && !_shownPartial)
             {
                 OfferRewind(control, index, prompt);
@@ -1686,7 +1773,7 @@ public sealed class MainView : UserControl
         _stickyPrompt = prompt;
     }
 
-    private bool Update(IReadOnlyList<ConversationEntry> entries)
+    private bool Update(IReadOnlyList<ConversationEntry> entries, int fadeFrom)
     {
         int first = FirstChange(entries);
         if (first < 0)
@@ -1710,10 +1797,15 @@ public sealed class MainView : UserControl
         for (int index = _firstShown + first; index < entries.Count; index++)
         {
             bool final = Wording.IsFinal(entries, index);
-            Control control = EntryView.Of(entries[index], final);
+            Control control = EntryView.Of(entries[index], final, final ? Wording.QuestionOf(entries, index) : null);
             if (entries[index] is UserPrompt prompt && !_shownPartial)
             {
                 OfferRewind(control, index, prompt);
+            }
+            // A message sent from here replaces its pending copy in place: fading it would make it blink.
+            if (index >= fadeFrom && !(entries[index] is UserPrompt && _pending.Count > 0))
+            {
+                control.Classes.Add(Look.Arriving);
             }
             _entries.Children.Add(control);
             _drawn.Add((Wording.Signature(entries[index], final), control));
@@ -2173,25 +2265,30 @@ public sealed class MainView : UserControl
         {
             return;
         }
+        // A refusal opens a dialog too, as the choice would have: a line under the field went unseen.
+        const string Title = "Revenir en arrière";
         if (_shownPartial || _shownSession != tab.Session)
         {
-            _status.Text = "La conversation se charge encore ; réessaie dans un instant.";
+            await ConfirmDialog.TellAsync(_root, Title, "La conversation se charge encore ; réessaie dans un instant.").ConfigureAwait(true);
             return;
         }
         List<(int Entry, UserPrompt Prompt)> prompts = [.. RewindCuts.PromptsOf(_shownList)];
         if (prompts.Count == 0)
         {
-            _status.Text = "Cette conversation n'a aucun message où revenir.";
+            await ConfirmDialog.TellAsync(_root, Title, "Cette conversation n'a aucun message où revenir.").ConfigureAwait(true);
             return;
         }
         if (_shownCompacting)
         {
-            _status.Text = "Compaction en cours : attends qu'elle finisse avant de revenir en arrière.";
+            await ConfirmDialog.TellAsync(_root, Title, "Compaction en cours : attends qu'elle finisse avant de revenir en arrière.").ConfigureAwait(true);
             return;
         }
         if (_stop.IsVisible)
         {
-            _status.Text = "Claude travaille : attends la fin du tour, ou arrête-le avec Stop, avant de revenir en arrière.";
+            if (await ConfirmDialog.AskAsync(_root, Title, "Claude travaille. Arrête-le, puis reviens en arrière une fois le tour interrompu.", "Arrêter Claude").ConfigureAwait(true))
+            {
+                await StopAsync().ConfigureAwait(true);
+            }
             return;
         }
         int selected = entry is int wanted ? prompts.FindIndex(prompt => prompt.Entry == wanted) : prompts.Count - 1;

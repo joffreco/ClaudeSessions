@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The bubbles in one color, for Android 13's themed icons: the front bubble cut out of the back one. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#000000"
+        android:fillType="evenOdd"
+        android:pathData="M52,30 H74 A6,6 0 0 1 80,36 V50 A6,6 0 0 1 74,56 L76,64 L68,56.9 V44 A4,4 0 0 0 64,40 H46 V36 A6,6 0 0 1 52,30 Z" />
+    <path
+        android:fillColor="#000000"
+        android:fillType="evenOdd"
+        android:pathData="M34,42 H60 A6,6 0 0 1 66,48 V64 A6,6 0 0 1 60,70 H42 L32,77 L35,70 H34 A6,6 0 0 1 28,64 V48 A6,6 0 0 1 34,42 Z M34,56 a3.2,3.2 0 1 0 6.4,0 a3.2,3.2 0 1 0 -6.4,0 Z M43.8,56 a3.2,3.2 0 1 0 6.4,0 a3.2,3.2 0 1 0 -6.4,0 Z M53.6,56 a3.2,3.2 0 1 0 6.4,0 a3.2,3.2 0 1 0 -6.4,0 Z" />
+</vector>

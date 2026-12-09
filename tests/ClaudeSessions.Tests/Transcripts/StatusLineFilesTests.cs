@@ -50,4 +50,17 @@ public sealed class StatusLineFilesTests
         Assert.Null(await new StatusLineFiles(folder.Path).ReadAsync(Session));
         Assert.Null(await new StatusLineFiles(folder.File("absent")).ReadAsync(Session));
     }
+
+    /// <summary>The share of the context window comes from the input Claude Code gave the status line.</summary>
+    [Fact]
+    public void Reads_how_full_the_context_is()
+    {
+        using TempFolder folder = new();
+        folder.Write($"{Session}.json", """{"context_window":{"used_percentage":61.6,"remaining_percentage":38.4}}""");
+
+        Assert.Equal(62, new StatusLineFiles(folder.Path).ContextPercentOf(Session));
+        Assert.Null(StatusLineFiles.ContextPercentIn("""{"context_window":{}}"""));
+        Assert.Null(StatusLineFiles.ContextPercentIn("not json"));
+        Assert.Null(new StatusLineFiles(folder.File("absent")).ContextPercentOf(Session));
+    }
 }

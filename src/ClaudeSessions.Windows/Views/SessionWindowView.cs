@@ -127,7 +127,8 @@ internal sealed class SessionWindowView : Window
         _lifecycle.Signals.StatusOf(tab.Id) is not SessionTitle status || status.Status is null ? TabMark.None
             : status.IsIdle ? TabMark.Idle
             : TabMark.Working,
-        _lifecycle.Signals.AttentionOf(tab.Id))));
+        _lifecycle.Signals.AttentionOf(tab.Id),
+        _coordinator.ContextPercentOf(tab.SessionId))));
 
     /// <summary>The tabs of the window, as the quick switcher lists them.</summary>
     public IEnumerable<TabSwitchEntry> SwitchEntries => Model.Tabs.Select(tab => new TabSwitchEntry(tab.Id, tab.DisplayTitle, tab.Cwd, _lifecycle.Signals.AttentionOf(tab.Id)));

@@ -11,7 +11,7 @@ using ClaudeSessions.Conversations.Ui;
 namespace ClaudeSessions.Conversations.Mobile;
 
 /// <summary>Starts Avalonia with <see cref="ConversationsApplication"/>, connected to the bridge of the computer.</summary>
-[Application]
+[Application(Icon = "@mipmap/ic_launcher", RoundIcon = "@mipmap/ic_launcher")]
 public sealed class MobileApplication : AvaloniaAndroidApplication<ConversationsApplication>
 {
     /// <summary>Creates the application; called by Android.</summary>

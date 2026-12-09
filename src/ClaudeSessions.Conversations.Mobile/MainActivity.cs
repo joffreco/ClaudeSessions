@@ -11,7 +11,9 @@ namespace ClaudeSessions.Conversations.Mobile;
 /// <summary>The only screen of the app; Avalonia draws <see cref="Ui.MainView"/> in it.</summary>
 [Activity(
     Label = "Conversations",
-    Theme = "@style/Theme.AppCompat.NoActionBar",
+    Theme = "@style/Theme.Conversations",
+    Icon = "@mipmap/ic_launcher",
+    RoundIcon = "@mipmap/ic_launcher",
     MainLauncher = true,
     WindowSoftInputMode = Android.Views.SoftInput.AdjustResize,
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize)]

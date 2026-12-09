@@ -64,6 +64,11 @@ internal sealed class Sheet
             Margin = new Thickness(0, 0, 0, Look.Space2),
         });
         content.Children.Add(body);
+        if (actions.Count == 0)
+        {
+            // A list of choices closes on a choice or a touch outside, as the phone's own sheets do.
+            body.Margin = new Thickness(body.Margin.Left, body.Margin.Top, body.Margin.Right, Look.Space2);
+        }
         WrapPanel buttons = new() { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, Look.Space4, 0, 0) };
         foreach (Button action in actions)
         {

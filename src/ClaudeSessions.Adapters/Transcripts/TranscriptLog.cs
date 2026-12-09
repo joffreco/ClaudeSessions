@@ -88,9 +88,7 @@ internal sealed class TranscriptLog
             _records.AddRange(snapshot.Records);
             _offset = _savedOffset = snapshot.Offset;
             Version = snapshot.Version;
-            ContinuedIn = snapshot.ContinuedIn;
-            Console.WriteLine($"[measure] {System.IO.Path.GetFileName(Path)}: {snapshot.Records.Count} records restored up to {snapshot.Offset / 1_000_000.0:F1} MB");
-        }
+            ContinuedIn = snapshot.ContinuedIn;        }
     }
 
     private void SaveWhenDue()
@@ -129,35 +127,14 @@ internal sealed class TranscriptLog
     /// <returns>False when the file no longer exists.</returns>
     public bool Refresh()
     {
-        // TEMPORARY measure of the first reads, logged to logcat under DOTNET on Android.
-        long measureStart = System.Diagnostics.Stopwatch.GetTimestamp();
-        int gen0 = GC.CollectionCount(0), gen1 = GC.CollectionCount(1);
-        long before = Version;
-        long offsetBefore = _offset;
-        try
+        Restore();
+        bool exists = RefreshCore();
+        if (exists)
         {
-            Restore();
-            offsetBefore = _offset;
-            before = Version;
-            bool exists = RefreshCore();
-            if (exists)
-            {
-                SaveWhenDue();
-            }
-            return exists;
+            SaveWhenDue();
         }
-        finally
-        {
-            if (Version - before > 500)
-            {
-                Console.WriteLine($"[measure] {System.IO.Path.GetFileName(Path)}: {Version - before} records from {(_offset - offsetBefore) / 1_000_000.0:F1} MB in {System.Diagnostics.Stopwatch.GetElapsedTime(measureStart).TotalMilliseconds:F0} ms (read {_measuredRead.TotalMilliseconds:F0} ms, parse {_measuredParse.TotalMilliseconds:F0} ms), GC gen0 +{GC.CollectionCount(0) - gen0} gen1 +{GC.CollectionCount(1) - gen1}, heap {GC.GetTotalMemory(false) / 1_000_000} MB");
-            }
-            _measuredRead = _measuredParse = TimeSpan.Zero;
-        }
+        return exists;
     }
-
-    private TimeSpan _measuredRead;
-    private TimeSpan _measuredParse;
 
     // Reads from where the last refresh stopped to the end of the file as it is now, one chunk at a time: each
     // chunk's complete lines are parsed at once and only the line it cuts is carried to the next one, so a large
@@ -202,9 +179,7 @@ internal sealed class TranscriptLog
             int consumed = start;
             if (!skipFirstLine)
             {
-                long parsing = System.Diagnostics.Stopwatch.GetTimestamp();
                 consumed = ReadLines(data, start);
-                _measuredParse += System.Diagnostics.Stopwatch.GetElapsedTime(parsing);
                 _offset = dataStart + consumed;
             }
             long next = dataStart + data.Length;
@@ -225,10 +200,7 @@ internal sealed class TranscriptLog
 
     private FileSlice? Read(long from, int length)
     {
-        long reading = System.Diagnostics.Stopwatch.GetTimestamp();
-        FileSlice? slice = _files.Read(Path, from, length);
-        _measuredRead += System.Diagnostics.Stopwatch.GetElapsedTime(reading);
-        return slice;
+        return _files.Read(Path, from, length);
     }
 
     // Where the next read starts: after what was read, or the tail of the file the first time.

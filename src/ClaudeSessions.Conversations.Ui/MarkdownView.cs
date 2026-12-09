@@ -4,7 +4,6 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
-using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
 using ClaudeSessions.Adapters.Consignes.Markdown;
@@ -26,49 +25,61 @@ internal static class MarkdownView
         return PanelOf(MarkdownReader.Read(markdown).Blocks);
     }
 
-    /// <summary>Draws a block of code with its « Copier » button.</summary>
+    /// <summary>
+    /// Draws a block of code: a header with its language and « Copier », the code, and « Copier » again under a long
+    /// block, so that it is at hand at both ends. A right click or a long press copies the selection or the block.
+    /// </summary>
     /// <param name="text">The code.</param>
+    /// <param name="language">The language the fence names, shown in the header; empty for none.</param>
     /// <returns>The block.</returns>
-    public static Control CodeOf(string text)
+    public static Control CodeOf(string text, string language = "")
     {
+        const int LongBlock = 15;
+        string whole = text.TrimEnd('\n');
         SelectableTextBlock code = new()
         {
-            Text = text.TrimEnd('\n'),
+            Text = whole,
             FontFamily = Palette.CodeFont,
             FontSize = Palette.CodeSize,
             TextWrapping = TextWrapping.NoWrap,
-            Margin = new Thickness(10, 8, 10, 8),
+            Margin = new Thickness(10, 0, 10, 8),
         };
-        ScrollViewer scroll = new()
-        {
-            Content = code,
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-        };
-        Button copy = new()
-        {
-            Content = "Copier",
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 4, 4, 0),
-            Padding = new Thickness(10, 2, 10, 2),
-            FontSize = 12,
-        };
-        copy.Click += async (_, _) =>
-        {
-            if (TopLevel.GetTopLevel(copy)?.Clipboard is { } clipboard)
+        // A computer scrolls with a scroll bar; a phone slides the code under the finger.
+        Control lines = Look.IsDesktop
+            ? new ScrollViewer
             {
-                await clipboard.SetTextAsync(text).ConfigureAwait(true);
-                copy.Content = "Copié ✓";
+                Content = code,
+                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             }
-        };
-        Grid grid = new();
-        grid.Children.Add(scroll);
-        grid.Children.Add(copy);
+            : new CodePan(code);
+        MenuFlyout menu = Copying.Menu(code, "Copier le bloc", () => whole);
+        code.ContextFlyout = menu;
+        // « Copier » sits on its own row above the code, which it used to cover at the end of the first line.
+        Grid header = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(10, 2, 2, 0) };
+        header.Children.Add(new TextBlock
+        {
+            Text = language,
+            FontFamily = Palette.CodeFont,
+            FontSize = Look.CaptionSize,
+            VerticalAlignment = VerticalAlignment.Center,
+        }.Paint(TextBlock.ForegroundProperty, Palette.Tertiary));
+        Button copy = Copying.Button(() => whole);
+        Grid.SetColumn(copy, 1);
+        header.Children.Add(copy);
+        StackPanel stack = new() { Children = { header, lines } };
+        if (whole.Count(c => c == '\n') + 1 >= LongBlock)
+        {
+            Button again = Copying.Button(() => whole);
+            again.HorizontalAlignment = HorizontalAlignment.Right;
+            again.Margin = new Thickness(0, 0, 2, 2);
+            stack.Children.Add(again);
+        }
         return new Border
         {
-            Child = grid,
-            CornerRadius = new CornerRadius(4),
+            Child = stack,
+            ContextFlyout = menu,
+            CornerRadius = new CornerRadius(Look.RadiusSmall),
             BorderThickness = new Thickness(1),
             Margin = new Thickness(0, 4, 0, 12),
         }.Paint(Border.BackgroundProperty, Palette.Card).Paint(Border.BorderBrushProperty, Palette.Stroke);
@@ -90,7 +101,7 @@ internal static class MarkdownView
         {
             HeadingBlock heading => HeadingOf(heading),
             ParagraphBlock paragraph => TextOf(paragraph.Inlines),
-            CodeBlock code => CodeOf(code.Text),
+            CodeBlock code => CodeOf(code.Text, code.Language),
             ListBlock list => ListOf(list),
             QuoteBlock quote => QuoteOf(quote),
             TableBlock table => TableOf(table),

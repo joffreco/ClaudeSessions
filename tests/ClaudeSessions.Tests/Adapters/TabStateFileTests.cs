@@ -43,6 +43,25 @@ public sealed class TabStateFileTests : IDisposable
         Assert.Equal(new TabState(TabMark.Idle, TabAttention.Approval), states[Finished]);
     }
 
+    /// <summary>How full a tab's context is goes with its state, and marks it from 60 %.</summary>
+    [Fact]
+    public async Task Carries_how_full_the_context_is()
+    {
+        TabStateFile file = new(_folder.File("tab-states.json"));
+
+        file.Publish(new Dictionary<TabId, TabState>
+        {
+            [Working] = new(TabMark.Working, TabAttention.None, 72),
+            [Finished] = new(TabMark.Idle, TabAttention.None, 40),
+        });
+        IReadOnlyDictionary<TabId, TabState> states = await file.ReadAsync();
+
+        Assert.Equal(72, states[Working].ContextPercent);
+        Assert.True(states[Working].ContextFilling);
+        Assert.False(states[Finished].ContextFilling);
+        Assert.False(new TabState(TabMark.Idle, TabAttention.None).ContextFilling);
+    }
+
     /// <summary>The same states are not written again, so that a spinner frame does not touch the file.</summary>
     [Fact]
     public void Writes_only_when_a_state_changes()

@@ -32,6 +32,9 @@ internal static class Look
     /// <summary>The class of a <see cref="Spinner"/>, turning once a second.</summary>
     public const string Spin = "spin";
 
+    /// <summary>The class of an entry that has just come in the conversation, which fades in once.</summary>
+    public const string Arriving = "arriving";
+
     /// <summary>
     /// Gets a value indicating whether the view runs on a computer, where it takes the look of the former WPF app:
     /// denser, with a mouse and a keyboard; on a phone it keeps rows sized for a finger.
@@ -142,6 +145,23 @@ internal static class Look
                     Children =
                     {
                         new KeyFrame { Cue = new Cue(0), Setters = { new Setter(Visual.OpacityProperty, 0.45) } },
+                        new KeyFrame { Cue = new Cue(1), Setters = { new Setter(Visual.OpacityProperty, 1d) } },
+                    },
+                },
+            },
+        });
+        // A new message fades in once, instead of popping in: the animation runs when the class is added.
+        styles.Add(new Style(x => x.OfType<Control>().Class(Arriving))
+        {
+            Animations =
+            {
+                new Animation
+                {
+                    Duration = TimeSpan.FromMilliseconds(220),
+                    Easing = new Avalonia.Animation.Easings.CubicEaseOut(),
+                    Children =
+                    {
+                        new KeyFrame { Cue = new Cue(0), Setters = { new Setter(Visual.OpacityProperty, 0d) } },
                         new KeyFrame { Cue = new Cue(1), Setters = { new Setter(Visual.OpacityProperty, 1d) } },
                     },
                 },

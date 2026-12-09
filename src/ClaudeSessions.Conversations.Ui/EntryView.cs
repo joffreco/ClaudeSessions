@@ -27,13 +27,14 @@ internal static class EntryView
     /// <summary>Draws one entry.</summary>
     /// <param name="entry">The entry.</param>
     /// <param name="final">True when the entry is the final response of its turn.</param>
+    /// <param name="question">For a final response, the question to recall above its answer, if any.</param>
     /// <returns>Its control.</returns>
-    public static Control Of(ConversationEntry entry, bool final)
+    public static Control Of(ConversationEntry entry, bool final, UserPrompt? question = null)
     {
         return entry switch
         {
             UserPrompt prompt => Bubble(prompt.Text),
-            AssistantMessage reply => Reply(reply, final),
+            AssistantMessage reply => Reply(reply, final, question),
             SlashCommand command => Secondary((command.Name + " " + command.Arguments).Trim(), code: true),
             ShellCommand shell => Secondary("! " + shell.Command, code: true),
             CommandOutput output => MarkdownView.CodeOf(output.Text),
@@ -124,7 +125,7 @@ internal static class EntryView
 
     // A reply: its text written between tool calls is a progress update, drawn smaller; in the final response,
     // the text after the last tool call is set apart, with the time the transcript gives it.
-    private static StackPanel Reply(AssistantMessage reply, bool final)
+    private static StackPanel Reply(AssistantMessage reply, bool final, UserPrompt? question)
     {
         int lastCall = -1;
         for (int index = 0; index < reply.Blocks.Count; index++)
@@ -137,6 +138,10 @@ internal static class EntryView
         StackPanel panel = new();
         List<ToolCall> calls = [];
         StackPanel? answer = null;
+        // The whole answer, in its Markdown, for « Copier la réponse ».
+        string answerText = string.Join("\n\n", reply.Blocks.Select((block, index) => (block, index))
+            .Where(pair => pair.block is AssistantText && final && pair.index > lastCall)
+            .Select(pair => ((AssistantText)pair.block).Text.Trim()));
         for (int index = 0; index < reply.Blocks.Count; index++)
         {
             AssistantBlock block = reply.Blocks[index];
@@ -152,23 +157,39 @@ internal static class EntryView
             }
             else if (block is AssistantText text && final && index > lastCall)
             {
-                answer ??= FinalResponse(panel, reply.Timestamp);
-                answer.Children.Add(MarkdownView.Of(text.Text));
+                answer ??= FinalResponse(panel, reply.Timestamp, question);
+                StackPanel part = MarkdownView.Of(text.Text);
+                Copying.Offer(part, "Copier la réponse", () => answerText);
+                answer.Children.Add(part);
             }
             else if (block is AssistantText progress)
             {
-                panel.Children.Add(ProgressUpdate(progress.Text));
+                StackPanel update = ProgressUpdate(progress.Text);
+                Copying.Offer(update, "Copier le message", () => progress.Text.Trim());
+                panel.Children.Add(update);
             }
         }
         FlushCalls(panel, calls);
+        if (answer is not null)
+        {
+            // Under the answer, as the chat apps put it: the whole answer in one press, however long.
+            Button copy = Copying.Button(() => answerText);
+            copy.Margin = new Thickness(-Look.Space2, Look.Space2, 0, 0);
+            answer.Children.Add(copy);
+        }
         return panel;
     }
 
-    // The final response: the time, then the answer behind a thin, muted rule on the left.
-    private static StackPanel FinalResponse(StackPanel panel, DateTimeOffset? timestamp)
+    // The final response: the time, the question it answers when tools or updates stand between them, then the
+    // answer behind a thin, muted rule on the left.
+    private static StackPanel FinalResponse(StackPanel panel, DateTimeOffset? timestamp, UserPrompt? question)
     {
         StackPanel answer = new();
         panel.Children.Add(Small(Wording.Time(timestamp)));
+        if (question is not null && !string.IsNullOrWhiteSpace(question.Text))
+        {
+            panel.Children.Add(Recall(question.Text));
+        }
         panel.Children.Add(new Border
         {
             Child = answer,
@@ -177,6 +198,30 @@ internal static class EntryView
             Margin = new Thickness(0, 2, 0, 14),
         }.Paint(Border.BorderBrushProperty, Palette.AnswerRule));
         return answer;
+    }
+
+    // The question recalled above its answer: two muted lines at most; a touch or a click shows it whole, another
+    // folds it back.
+    private const int RecallLines = 2;
+
+    private static TextBlock Recall(string text)
+    {
+        TextBlock recall = new()
+        {
+            TextWrapping = TextWrapping.Wrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = RecallLines,
+            FontSize = Look.SmallSize,
+            Margin = new Thickness(0, 2, 0, 6),
+            Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand),
+        };
+        ToolTip.SetTip(recall, "Afficher ou replier ta question");
+        Run label = new("↳ Tu demandais : ");
+        label.Bind(TextElement.ForegroundProperty, recall.GetResourceObservable(Palette.Tertiary));
+        recall.Inlines!.Add(label);
+        recall.Inlines.Add(new Run("« " + text.Trim() + " »"));
+        recall.PointerReleased += (_, _) => recall.MaxLines = recall.MaxLines == 0 ? RecallLines : 0;
+        return recall.Paint(TextBlock.ForegroundProperty, Palette.Secondary);
     }
 
     // A progress update, written between two tool calls: smaller, in the color of the answers, so that a text shown
@@ -361,21 +406,30 @@ internal static class EntryView
         {
             block.Paint(TextBlock.ForegroundProperty, color);
         }
-        if (text.Length <= MaxOutputLength)
+        // Copied in full, even while the view shows it cut, and without the tool's name before it.
+        block.ContextFlyout = Copying.Menu(block, "Copier tout", () => text);
+        if (text.Length <= MaxOutputLength && text.Count(c => c == '\n') < 3)
         {
             return block;
         }
         StackPanel panel = new();
         panel.Children.Add(block);
-        Button all = new() { Content = "Afficher tout", FontSize = Look.CaptionSize, Margin = new Thickness(-Look.Space2, Look.Space1, 0, 0) };
-        all.Classes.Add(Look.TextButton);
-        all.Paint(TemplatedControl.ForegroundProperty, Palette.Accent);
-        all.Click += (_, _) =>
+        StackPanel actions = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(-Look.Space2, Look.Space1, 0, 0) };
+        Button copy = Copying.Button(() => text);
+        actions.Children.Add(copy);
+        if (text.Length > MaxOutputLength)
         {
-            block.Text = prefix + text;
-            panel.Children.Remove(all);
-        };
-        panel.Children.Add(all);
+            Button all = new() { Content = "Afficher tout", FontSize = Look.CaptionSize, VerticalAlignment = VerticalAlignment.Center };
+            all.Classes.Add(Look.TextButton);
+            all.Paint(TemplatedControl.ForegroundProperty, Palette.Accent);
+            all.Click += (_, _) =>
+            {
+                block.Text = prefix + text;
+                actions.Children.Remove(all);
+            };
+            actions.Children.Add(all);
+        }
+        panel.Children.Add(actions);
         return panel;
     }
 

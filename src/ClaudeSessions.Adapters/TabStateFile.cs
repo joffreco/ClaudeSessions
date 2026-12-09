@@ -12,7 +12,7 @@ using ClaudeSessions.Core.Transcripts.Interfaces;
 namespace ClaudeSessions.Adapters;
 
 /// <summary>
-/// The state of ClaudeSessions' tabs in one JSON file, <c>{"tabs":[{"tab":…,"mark":…,"attention":…}]}</c>:
+/// The state of ClaudeSessions' tabs in one JSON file, <c>{"tabs":[{"tab":…,"mark":…,"attention":…,"context":…}]}</c>:
 /// ClaudeSessions writes it whenever a state changes, every Conversations reads it, here or through the bridge.
 /// </summary>
 public sealed class TabStateFile : ITabStatePublisher, ITabStateSource
@@ -46,7 +46,7 @@ public sealed class TabStateFile : ITabStatePublisher, ITabStateSource
         Document document = new([.. states
             .Where(state => state.Value != TabState.Quiet)
             .OrderBy(state => state.Key.ToString(), StringComparer.Ordinal)
-            .Select(state => new Entry(state.Key.ToString(), state.Value.Mark.ToString(), state.Value.Attention.ToString()))]);
+            .Select(state => new Entry(state.Key.ToString(), state.Value.Mark.ToString(), state.Value.Attention.ToString(), Context: state.Value.ContextPercent))]);
         string json = JsonSerializer.Serialize(document, SerializerOptions);
         lock (_gate)
         {
@@ -98,7 +98,8 @@ public sealed class TabStateFile : ITabStatePublisher, ITabStateSource
                     TabMark mark = Enum.TryParse(entry.Mark, out TabMark parsed) && Enum.IsDefined(parsed) ? parsed
                         : entry.Working == true ? TabMark.Working
                         : TabMark.None;
-                    states[tabId] = new TabState(mark, attention);
+                    int? context = entry.Context is >= 0 and <= 100 ? entry.Context : null;
+                    states[tabId] = new TabState(mark, attention, context);
                 }
             }
         }
@@ -111,5 +112,5 @@ public sealed class TabStateFile : ITabStatePublisher, ITabStateSource
 
     private sealed record Document(IReadOnlyList<Entry>? Tabs);
 
-    private sealed record Entry(string? Tab, string? Mark, string? Attention, bool? Working = null);
+    private sealed record Entry(string? Tab, string? Mark, string? Attention, bool? Working = null, int? Context = null);
 }

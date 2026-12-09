@@ -19,13 +19,24 @@ internal static class ConfirmDialog
         return await ChooseAsync(host, title, body, [yes]).ConfigureAwait(true) is not null;
     }
 
+    /// <summary>Says why something cannot be done, with a single button that closes the dialog.</summary>
+    /// <param name="host">The grid the dialog is drawn over, whole.</param>
+    /// <param name="title">What was asked, short.</param>
+    /// <param name="body">Why it cannot be done now.</param>
+    /// <returns>When the dialog is closed.</returns>
+    public static Task TellAsync(Grid host, string title, string body)
+    {
+        return ChooseAsync(host, title, body, [], "OK");
+    }
+
     /// <summary>Asks a question with several answers, the first one stressed, and a no.</summary>
     /// <param name="host">The grid the dialog is drawn over, whole.</param>
     /// <param name="title">The question, short.</param>
     /// <param name="body">What the user needs to answer, on several lines if need be.</param>
     /// <param name="choices">The labels of the answers.</param>
     /// <returns>The index of the answer chosen; null for no, or a touch outside the dialog.</returns>
-    public static Task<int?> ChooseAsync(Grid host, string title, string body, IReadOnlyList<string> choices)
+    /// <param name="no">The label of the no, which closes the dialog.</param>
+    public static Task<int?> ChooseAsync(Grid host, string title, string body, IReadOnlyList<string> choices, string no = "Annuler")
     {
         TaskCompletionSource<int?> answer = new();
         List<Button> buttons = [];
@@ -38,7 +49,7 @@ internal static class ConfirmDialog
             }
             buttons.Add(accept);
         }
-        Button cancel = new() { Content = "Annuler" };
+        Button cancel = new() { Content = no };
         buttons.Add(cancel);
         Control text = new SelectableTextBlock { Text = body, TextWrapping = TextWrapping.Wrap, FontSize = Look.BodySize }.Paint(TextBlock.ForegroundProperty, Palette.Secondary);
         Sheet sheet = Sheet.Open(host, title, text, buttons, 560, () => answer.TrySetResult(null));

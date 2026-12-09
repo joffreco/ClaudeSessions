@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The icon's plate, white as behind the Windows icon. -->
+    <color name="ic_launcher_background">#FFFFFF</color>
+    <!-- The window behind the first frame and the splash screen: Palette.Background, dark in values-night. -->
+    <color name="splash_background">#FAFAFA</color>
+</resources>

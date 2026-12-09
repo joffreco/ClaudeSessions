@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Threading;
 using ClaudeSessions.Adapters;
 using ClaudeSessions.Adapters.Consignes;
+using ClaudeSessions.Adapters.Transcripts;
 using ClaudeSessions.Core.Application;
 using ClaudeSessions.Core.Application.Dto;
 using ClaudeSessions.Core.Consignes.Application;
@@ -42,6 +43,13 @@ internal sealed class WindowCoordinator : ITabVisibility
     private readonly ITabStatePublisher _tabStates;
     private readonly Dictionary<WindowId, SessionWindowView> _views = [];
     private readonly DispatcherTimer _timer;
+    // How full the context of each session is, read off the UI thread from its status line's input and published
+    // with the tab states, for the orange dot of Conversations.
+    private static readonly TimeSpan ContextPeriod = TimeSpan.FromSeconds(10);
+    private readonly StatusLineFiles _statusLines;
+    private readonly DispatcherTimer _contextTimer;
+    private Dictionary<SessionId, int> _contexts = [];
+    private bool _readingContexts;
     private bool _synchronizing;
     private bool _updating;
     // Where the update asked from a Conversations stands, the yes being asked there rather than here.
@@ -71,6 +79,53 @@ internal sealed class WindowCoordinator : ITabVisibility
         Lifecycle.RunChanged += OnRunChanged;
         _timer = new DispatcherTimer { Interval = SynchronizationPeriod };
         _timer.Tick += async (_, _) => await SynchronizeAndSaveAsync().ConfigureAwait(true);
+        _statusLines = new StatusLineFiles(settings.StatusLinesDirectory);
+        _contextTimer = new DispatcherTimer { Interval = ContextPeriod };
+        _contextTimer.Tick += async (_, _) => await ReadContextsAsync().ConfigureAwait(true);
+    }
+
+    /// <summary>Gets the share of the context window a session used when last read; null when unknown.</summary>
+    /// <param name="session">The session.</param>
+    /// <returns>The percentage.</returns>
+    public int? ContextPercentOf(SessionId session)
+    {
+        return _contexts.TryGetValue(session, out int percent) ? percent : null;
+    }
+
+    // Reads the context of every open tab's session, then publishes the states again when a figure changed.
+    private async Task ReadContextsAsync()
+    {
+        if (_readingContexts)
+        {
+            return;
+        }
+        _readingContexts = true;
+        try
+        {
+            SessionId[] sessions = [.. _views.Values.SelectMany(view => view.Model.Tabs).Select(tab => tab.SessionId).Distinct()];
+            Dictionary<SessionId, int> read = await Task.Run(() =>
+            {
+                Dictionary<SessionId, int> found = [];
+                foreach (SessionId session in sessions)
+                {
+                    if (_statusLines.ContextPercentOf(session) is int percent)
+                    {
+                        found[session] = percent;
+                    }
+                }
+                return found;
+            }).ConfigureAwait(true);
+            bool changed = read.Count != _contexts.Count || read.Any(pair => !_contexts.TryGetValue(pair.Key, out int before) || before != pair.Value);
+            _contexts = read;
+            if (changed)
+            {
+                PublishTabStates();
+            }
+        }
+        finally
+        {
+            _readingContexts = false;
+        }
     }
 
     /// <summary>WSL directory of the first tab of a new window.</summary>
@@ -87,6 +142,8 @@ internal sealed class WindowCoordinator : ITabVisibility
             Show(window);
         }
         _timer.Start();
+        _contextTimer.Start();
+        _ = ReadContextsAsync();
     }
 
     /// <summary>Brings the first open window to the front, for a second launch of the application.</summary>

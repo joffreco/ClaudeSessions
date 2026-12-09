@@ -74,6 +74,30 @@ internal static class Wording
         return true;
     }
 
+    /// <summary>
+    /// The question a final response answers, to recall it above the answer: the last message of the user before it,
+    /// within the same turn. None when the response follows that message directly and starts with its answer, since
+    /// the bubble is then in sight.
+    /// </summary>
+    /// <param name="entries">The conversation.</param>
+    /// <param name="index">The position of the final response.</param>
+    /// <returns>The question, or null.</returns>
+    public static UserPrompt? QuestionOf(IReadOnlyList<ConversationEntry> entries, int index)
+    {
+        for (int previous = index - 1; previous >= 0; previous--)
+        {
+            switch (entries[previous])
+            {
+                case UserPrompt prompt:
+                    bool direct = previous == index - 1 && entries[index] is AssistantMessage reply && reply.Blocks.All(block => block is AssistantText);
+                    return direct ? null : prompt;
+                case AgentMessage or SlashCommand or ShellCommand or CompactionMarker:
+                    return null;
+            }
+        }
+        return null;
+    }
+
     /// <summary>The argument that says the most about a call, whole: the command of Bash, the file of Edit.</summary>
     /// <param name="input">The call's arguments, as JSON.</param>
     /// <returns>The argument, or the JSON when none is known.</returns>

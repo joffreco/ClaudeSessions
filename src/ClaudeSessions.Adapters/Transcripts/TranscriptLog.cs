@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using ClaudeSessions.Adapters.Files;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Adapters.Transcripts.Dto;
@@ -88,7 +89,8 @@ internal sealed class TranscriptLog
             _records.AddRange(snapshot.Records);
             _offset = _savedOffset = snapshot.Offset;
             Version = snapshot.Version;
-            ContinuedIn = snapshot.ContinuedIn;        }
+            ContinuedIn = snapshot.ContinuedIn;
+        }
     }
 
     private void SaveWhenDue()
@@ -121,7 +123,14 @@ internal sealed class TranscriptLog
     /// </summary>
     public DateTimeOffset? QueuedSince { get; private set; }
 
-    private int _queued;
+    /// <summary>
+    /// Gets the messages the user typed that wait in Claude Code's queue, oldest first, without the notices of
+    /// background agents that Claude Code queues the same way. Not kept in a snapshot, as <see cref="QueuedSince"/>.
+    /// </summary>
+    public IReadOnlyList<string> Queued => [.. _queue.Where(IsTyped)];
+
+    // What waits in the queue, oldest first; an empty text for a line that did not say.
+    private readonly List<string> _queue = [];
 
     /// <summary>Reads what was added to the file since the last refresh.</summary>
     /// <returns>False when the file no longer exists.</returns>
@@ -152,7 +161,7 @@ internal sealed class TranscriptLog
             _records.Clear();
             _offset = _savedOffset = 0;
             ContinuedIn = null;
-            _queued = 0;
+            _queue.Clear();
             QueuedSince = null;
             Version++;
             slice = Read(Start(), ChunkBytes);
@@ -216,20 +225,38 @@ internal sealed class TranscriptLog
         switch (operation.Operation)
         {
             case QueueOperation.Enqueue:
-                _queued++;
+                _queue.Add(operation.Content ?? "");
                 QueuedSince = operation.Timestamp ?? QueuedSince ?? LastWrite;
                 break;
-            case QueueOperation.Dequeue or QueueOperation.Remove:
-                _queued = Math.Max(0, _queued - 1);
+            case QueueOperation.Dequeue:
+                Take(0);
+                break;
+            case QueueOperation.Remove:
+                Take(Math.Max(0, _queue.IndexOf(operation.Content ?? "")));
                 break;
             case QueueOperation.PopAll:
-                _queued = 0;
+                _queue.Clear();
                 break;
         }
-        if (_queued == 0)
+        if (_queue.Count == 0)
         {
             QueuedSince = null;
         }
+    }
+
+    // Takes a message out of the queue, when there is one to take.
+    private void Take(int index)
+    {
+        if (index < _queue.Count)
+        {
+            _queue.RemoveAt(index);
+        }
+    }
+
+    // A message the user typed, rather than a notice Claude Code queues in its own tags.
+    private static bool IsTyped(string content)
+    {
+        return content.Trim().Length > 0 && !content.TrimStart().StartsWith('<');
     }
 
     // Parses every complete line from start and returns how many bytes were consumed, start included.

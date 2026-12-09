@@ -93,7 +93,7 @@ internal static class TranscriptLineParser
             using JsonDocument document = JsonDocument.Parse(line);
             JsonElement root = document.RootElement;
             return root.ValueKind == JsonValueKind.Object && Text(root, "type") == "queue-operation" && OptionalText(root, "operation") is string operation
-                ? new QueueOperation(operation, Timestamp(root))
+                ? new QueueOperation(operation, Timestamp(root), OptionalText(root, "content"))
                 : null;
         }
         catch (JsonException)

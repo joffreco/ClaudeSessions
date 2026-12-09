@@ -137,6 +137,10 @@ public sealed class MainView : UserControl
     // The messages sent but not yet in the transcript, the first one first: Claude Code records a message sent while
     // it works only when its turn ends.
     private readonly List<PendingMessage> _pending = [];
+
+    // The messages waiting in Claude Code's queue, as last drawn, and their bubbles, kept after every other entry.
+    private IReadOnlyList<string> _shownQueued = [];
+    private readonly List<Control> _queuedBubbles = [];
     private bool _stickToBottom = true;
     private bool _shownPartial;
     private bool _narrow;
@@ -607,14 +611,13 @@ public sealed class MainView : UserControl
             await PickImagesAsync().ConfigureAwait(true);
             return;
         }
-        // « Continuer » goes at once, unless a draft waits in the field: it is then put before it, not lost.
-        if (action.Command == QuickActions.Continue && string.IsNullOrWhiteSpace(_prompt.Text))
+        // A draft waiting in the field goes with the command, after it, rather than being lost.
+        _prompt.Text = QuickActions.Prefill(action.Command, _prompt.Text);
+        if (action.Sends)
         {
-            _prompt.Text = QuickActions.Continue;
             await SendAsync().ConfigureAwait(true);
             return;
         }
-        _prompt.Text = QuickActions.Prefill(action.Command == QuickActions.Continue ? QuickActions.Continue + " " : action.Command, _prompt.Text);
         _prompt.CaretIndex = _prompt.Text.Length;
         _prompt.Focus();
     }
@@ -1373,6 +1376,7 @@ public sealed class MainView : UserControl
             if (_selected == tab.Id && _shownSession != tab.Session && recent is { Entries.Count: > 0 } && !_rewinds.Holds(tab.Id))
             {
                 ShowConversation(tab, recent, partial: true);
+                ShowQueued(recent);
                 ShowActivity(recent);
             }
         }
@@ -1397,6 +1401,7 @@ public sealed class MainView : UserControl
             {
                 _compaction = compaction;
                 ShowConversation(tab, conversation, partial: false);
+                ShowQueued(conversation);
                 ShowStatusLine(statusLine);
                 ShowActivity(conversation);
             }
@@ -1600,6 +1605,8 @@ public sealed class MainView : UserControl
         _empty = null;
         _hiddenNotice = null;
         _pending.Clear();
+        _queuedBubbles.Clear();
+        _shownQueued = [];
         _floor = Math.Max(0, count - Wording.MaxEntries);
         _firstShown = Math.Max(_floor, count - FirstBatch);
         ShowHiddenNotice();
@@ -2132,6 +2139,48 @@ public sealed class MainView : UserControl
         foreach (PendingMessage pending in _pending)
         {
             _entries.Children.Add(pending.Bubble);
+        }
+        PlaceQueuedLast();
+    }
+
+    // Draws the messages waiting in Claude Code's queue, typed here or in the terminal, after everything else; a
+    // message sent from here that reached the queue leaves its grey copy for the queued one.
+    private void ShowQueued(Conversation? conversation)
+    {
+        IReadOnlyList<string> queued = TurnActivity.QueuedMessages(conversation, DateTimeOffset.UtcNow);
+        if (queued.SequenceEqual(_shownQueued))
+        {
+            return;
+        }
+        _shownQueued = queued;
+        foreach (Control bubble in _queuedBubbles)
+        {
+            _entries.Children.Remove(bubble);
+        }
+        _queuedBubbles.Clear();
+        for (int index = _pending.Count - 1; index >= 0; index--)
+        {
+            if (queued.Any(text => ImagePrompt.SameMessage(text, _pending[index].Text)))
+            {
+                _entries.Children.Remove(_pending[index].Bubble);
+                _pending.RemoveAt(index);
+            }
+        }
+        _queuedBubbles.AddRange(queued.Select(EntryView.QueuedBubble));
+        PlaceQueuedLast();
+        if (_stickToBottom && queued.Count > 0)
+        {
+            Dispatcher.UIThread.Post(() => _scroller.ScrollToEnd(), DispatcherPriority.Background);
+        }
+    }
+
+    // Puts the queued messages back at the end, after the entries and the messages just sent.
+    private void PlaceQueuedLast()
+    {
+        foreach (Control bubble in _queuedBubbles)
+        {
+            _entries.Children.Remove(bubble);
+            _entries.Children.Add(bubble);
         }
     }
 

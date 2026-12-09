@@ -66,6 +66,20 @@ internal static class EntryView
         }.Paint(Border.BackgroundProperty, Palette.Bubble);
     }
 
+    /// <summary>A message waiting in Claude Code's queue: a grey bubble, with a word under it saying it waits.</summary>
+    /// <param name="text">The message.</param>
+    /// <returns>The bubble and its word.</returns>
+    public static Control QueuedBubble(string text)
+    {
+        Border bubble = Bubble(text, pending: true);
+        bubble.Margin = new Thickness(48, 16, 0, 2);
+        SelectableTextBlock word = Secondary(Wording.Queued);
+        word.HorizontalAlignment = HorizontalAlignment.Right;
+        word.Margin = new Thickness(0, 0, 8, 10);
+        word.FontSize = Look.CaptionSize;
+        return new StackPanel { Children = { bubble, word } };
+    }
+
     /// <summary>A line of secondary text, such as a notice that the conversation is empty.</summary>
     /// <param name="text">The text.</param>
     /// <param name="code">True to write it in the code font.</param>

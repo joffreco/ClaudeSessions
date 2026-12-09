@@ -313,6 +313,9 @@ internal static class Wording
         return text.ToString();
     }
 
+    /// <summary>The word under a message waiting in Claude Code's queue.</summary>
+    public const string Queued = "En attente · part à la fin du tour";
+
     /// <summary>Says that a message sent never showed up in the conversation.</summary>
     /// <param name="text">The message.</param>
     /// <returns>A sentence.</returns>

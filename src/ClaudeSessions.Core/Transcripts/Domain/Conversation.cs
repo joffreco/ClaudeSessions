@@ -13,4 +13,5 @@ namespace ClaudeSessions.Core.Transcripts.Domain;
 /// When the last message still waiting in Claude Code's queue was queued: one typed while a turn or a command such as
 /// /compact runs, which reaches the transcript only once Claude Code takes it. Null when none waits.
 /// </param>
-public sealed record Conversation(SessionId Session, IReadOnlyList<ConversationEntry> Entries, IReadOnlyList<SkillInfo> Skills, DateTimeOffset? LastWrite = null, DateTimeOffset? QueuedSince = null);
+/// <param name="Queued">The messages the user typed that wait in that queue, oldest first; null or empty when none.</param>
+public sealed record Conversation(SessionId Session, IReadOnlyList<ConversationEntry> Entries, IReadOnlyList<SkillInfo> Skills, DateTimeOffset? LastWrite = null, DateTimeOffset? QueuedSince = null, IReadOnlyList<string>? Queued = null);

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using ClaudeSessions.Core.Transcripts.Domain;
 
@@ -51,6 +52,22 @@ public static class TurnActivity
     public static bool HoldsQueuedMessage(Conversation? conversation, DateTimeOffset now)
     {
         return conversation?.QueuedSince is DateTimeOffset since && now - since <= StaleAfter;
+    }
+
+    /// <summary>
+    /// Gets the messages the user typed that wait in Claude Code's queue, to be shown until Claude Code takes them. A
+    /// queue still counts while a turn runs, however long ago it was filled; otherwise not past <see cref="StaleAfter"/>.
+    /// </summary>
+    /// <param name="conversation">The conversation, or its last entries.</param>
+    /// <param name="now">The current time.</param>
+    /// <returns>The messages, oldest first; empty when none waits.</returns>
+    public static IReadOnlyList<string> QueuedMessages(Conversation? conversation, DateTimeOffset now)
+    {
+        if (conversation?.Queued is not { Count: > 0 } queued)
+        {
+            return [];
+        }
+        return HoldsQueuedMessage(conversation, now) || Of(conversation, now) is not null ? queued : [];
     }
 
     /// <summary>

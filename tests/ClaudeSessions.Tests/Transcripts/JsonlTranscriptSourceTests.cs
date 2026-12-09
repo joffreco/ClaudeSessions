@@ -586,6 +586,41 @@ public sealed class JsonlTranscriptSourceTests
         Assert.Equal(waits, conversation!.QueuedSince is not null);
     }
 
+    /// <summary>
+    /// The messages typed while Claude Code was busy are given in their order, until a dequeue takes the oldest or a
+    /// remove takes the one it names.
+    /// </summary>
+    [Fact]
+    public async Task Gives_the_messages_waiting_in_the_queue_in_order()
+    {
+        using TempFolder folder = new();
+        string path = Write(folder, Prompt("p1", null, "Un"), Queue("enqueue", Time, "/compact"), Queue("enqueue", Time, "Et ensuite ?"), Queue("enqueue", Time, "Troisième"));
+        JsonlTranscriptSource source = new(folder.Path);
+
+        IReadOnlyList<string>? waiting = (await source.ReadRecentAsync(Session))!.Queued;
+        File.AppendAllText(path, Queue("dequeue", Time, null) + "\n" + Queue("remove", Time, "Troisième") + "\n");
+        IReadOnlyList<string>? left = (await source.ReadRecentAsync(Session))!.Queued;
+
+        Assert.Equal(["/compact", "Et ensuite ?", "Troisième"], waiting);
+        Assert.Equal(["Et ensuite ?"], left);
+    }
+
+    /// <summary>
+    /// The notices of background agents, which Claude Code queues in its own tags, and lines without a message are
+    /// not messages the user typed: the queue still waits, but shows none of them.
+    /// </summary>
+    [Fact]
+    public async Task Leaves_out_the_notices_queued_by_claude_code()
+    {
+        using TempFolder folder = new();
+        Write(folder, Prompt("p1", null, "Un"), Queue("enqueue", Time, "<task-notification>\n<task-id>a1</task-id>"), Queue("enqueue", Time, null), Queue("enqueue", Time, "  "));
+
+        Conversation? conversation = await new JsonlTranscriptSource(folder.Path).ReadRecentAsync(Session);
+
+        Assert.NotNull(conversation!.QueuedSince);
+        Assert.Empty(conversation.Queued!);
+    }
+
     /// <summary>A queue line that is not valid JSON, or carries no operation, changes nothing and breaks no read.</summary>
     [Fact]
     public async Task Ignores_a_broken_queue_line()
@@ -639,9 +674,11 @@ public sealed class JsonlTranscriptSourceTests
         return JsonSerializer.Serialize(record);
     }
 
-    private static string Queue(string operation, string timestamp)
+    private static string Queue(string operation, string timestamp, string? content = "message")
     {
-        return Line(new { type = "queue-operation", operation, timestamp, sessionId = Session.ToString(), content = "message" });
+        return content is null
+            ? Line(new { type = "queue-operation", operation, timestamp, sessionId = Session.ToString() })
+            : Line(new { type = "queue-operation", operation, timestamp, sessionId = Session.ToString(), content });
     }
 
     private static string Prompt(string uuid, string? parent, string text, bool meta = false)

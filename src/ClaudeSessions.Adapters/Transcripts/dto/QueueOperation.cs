@@ -8,7 +8,8 @@ namespace ClaudeSessions.Adapters.Transcripts.Dto;
 /// </summary>
 /// <param name="Operation">What happened: <see cref="Enqueue"/>, <see cref="Dequeue"/>, <see cref="Remove"/> or <see cref="PopAll"/>.</param>
 /// <param name="Timestamp">When it happened; null when the line has none.</param>
-internal sealed record QueueOperation(string Operation, DateTimeOffset? Timestamp)
+/// <param name="Content">The message queued or removed; null when the line has none, as for a dequeue.</param>
+internal sealed record QueueOperation(string Operation, DateTimeOffset? Timestamp, string? Content = null)
 {
     /// <summary>A message joins the queue.</summary>
     public const string Enqueue = "enqueue";

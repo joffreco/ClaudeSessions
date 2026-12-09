@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Transcripts.Application;
 using ClaudeSessions.Core.Transcripts.Domain;
@@ -157,6 +158,37 @@ public sealed class TurnActivityTests
         bool holds = TurnActivity.HoldsQueuedMessage(idle, Sent) || TurnActivity.HoldsQueuedMessage(null, Sent);
 
         Assert.False(holds);
+    }
+
+    /// <summary>
+    /// The queued messages show while the queue is fresh, and past that while a turn still runs; a stale queue with no
+    /// turn under way, left by a session that died, shows nothing.
+    /// </summary>
+    [Theory]
+    [InlineData(false, 0, true)]
+    [InlineData(true, 30, true)]
+    [InlineData(false, 30, false)]
+    public void Queued_messages_show_while_the_queue_is_fresh_or_a_turn_runs(bool turnRuns, int minutesLater, bool shown)
+    {
+        ConversationEntry last = turnRuns
+            ? new AssistantMessage(Sent, [new ToolCall("t1", "Bash", "{}", null)], 10)
+            : new AssistantMessage(Sent, [new AssistantText("Fait")], 10, EndsTurn: true);
+        Conversation conversation = Of(new UserPrompt(Sent, "Liste"), last) with { LastWrite = Sent, QueuedSince = Sent, Queued = ["/compact"] };
+
+        IReadOnlyList<string> queued = TurnActivity.QueuedMessages(conversation, Sent.AddMinutes(minutesLater));
+
+        Assert.Equal(shown ? ["/compact"] : [], queued);
+    }
+
+    /// <summary>Without a conversation, or with an empty queue, no message shows.</summary>
+    [Fact]
+    public void No_queued_message_shows_without_a_queue()
+    {
+        Conversation idle = Of(new UserPrompt(Sent, "Liste")) with { QueuedSince = Sent };
+
+        bool any = TurnActivity.QueuedMessages(idle, Sent).Count > 0 || TurnActivity.QueuedMessages(null, Sent).Count > 0;
+
+        Assert.False(any);
     }
 
     private static Conversation Of(params ConversationEntry[] entries)

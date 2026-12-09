@@ -29,6 +29,15 @@ internal static class Look
     /// <summary>The class of a shape standing for content being read (<see cref="EntryView.Skeleton"/>).</summary>
     public const string Skeleton = "skeleton";
 
+    /// <summary>The class of a <see cref="Spinner"/>, turning once a second.</summary>
+    public const string Spin = "spin";
+
+    /// <summary>
+    /// Gets a value indicating whether the view runs on a computer, where it takes the look of the former WPF app:
+    /// denser, with a mouse and a keyboard; on a phone it keeps rows sized for a finger.
+    /// </summary>
+    public static bool IsDesktop => !OperatingSystem.IsAndroid();
+
     public const double Space1 = 4;
     public const double Space2 = 8;
     public const double Space3 = 12;
@@ -103,6 +112,22 @@ internal static class Look
         styles.Add(new Style(x => x.OfType<MenuFlyoutPresenter>())
         {
             Setters = { new Setter(MenuFlyoutPresenter.CornerRadiusProperty, new CornerRadius(RadiusMedium)) },
+        });
+        styles.Add(new Style(x => x.OfType<Spinner>().Class(Spin))
+        {
+            Animations =
+            {
+                new Animation
+                {
+                    Duration = TimeSpan.FromSeconds(1),
+                    IterationCount = IterationCount.Infinite,
+                    Children =
+                    {
+                        new KeyFrame { Cue = new Cue(0), Setters = { new Setter(RotateTransform.AngleProperty, 0d) } },
+                        new KeyFrame { Cue = new Cue(1), Setters = { new Setter(RotateTransform.AngleProperty, 360d) } },
+                    },
+                },
+            },
         });
         // The shapes standing for a conversation being read pulse slowly; the animation ends with the control.
         styles.Add(new Style(x => x.OfType<Border>().Class(Skeleton))

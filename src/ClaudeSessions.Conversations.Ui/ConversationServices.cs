@@ -35,6 +35,15 @@ public sealed record ConversationServices(
     /// <summary>Gets where the images of a message are saved; null where images cannot be sent.</summary>
     public IImageDrop? Images { get; init; }
 
+    /// <summary>Gets where the window's zoom and list width are kept between runs; null where they are not kept.</summary>
+    public IConversationLayoutStore? Layout { get; init; }
+
+    /// <summary>Gets how a WSL path is reached from Windows, to open a tab's folder; null where folders cannot be opened.</summary>
+    public System.Func<string, string>? WindowsPathOf { get; init; }
+
+    /// <summary>Gets the system's voice typing, turned on with Space in the empty field; null where there is none.</summary>
+    public IVoiceTyping? VoiceTyping { get; init; }
+
     /// <summary>Reads the files of this computer.</summary>
     /// <param name="roots">Where the files are.</param>
     /// <param name="commands">The channel to ClaudeSessions, usually its named pipe.</param>

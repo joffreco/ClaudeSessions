@@ -13,6 +13,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
@@ -33,7 +34,6 @@ namespace ClaudeSessions.Conversations.Ui;
 public sealed class MainView : UserControl
 {
     private const double NarrowWidth = 720;
-    private const double ListWidth = 300;
     private const int FollowRounds = 32;
 
     private static readonly TimeSpan TabsPeriod = TimeSpan.FromSeconds(3);
@@ -50,7 +50,25 @@ public sealed class MainView : UserControl
 
     private readonly Func<Task<ConversationServices>> _connect;
     private readonly Grid _root = new();
-    private readonly Grid _layout = new() { ColumnDefinitions = new ColumnDefinitions($"{ListWidth},*") };
+    // The list, the splitter that resizes it on a computer, the conversation.
+    private readonly Grid _layout = new() { ColumnDefinitions = new ColumnDefinitions("320,0,*") };
+    private readonly GridSplitter _splitter = new() { Width = 5, Background = Brushes.Transparent, ResizeDirection = GridResizeDirection.Columns, IsVisible = false };
+    // On a computer, the whole view scaled by the zoom, as the WPF app zoomed its window.
+    private readonly LayoutTransformControl _zoomHost = new();
+    private double _zoom = ConversationLayout.Default.Zoom;
+    private double _listWidth = ConversationLayout.Default.ListWidth;
+    // The windows whose tabs the list hides, and each window's header, painted with its hidden tabs' colors.
+    private readonly HashSet<WindowId> _foldedWindows = [];
+    private readonly List<WindowMarks> _windowMarks = [];
+    private readonly Dictionary<TabId, Spinner> _tabSpinners = [];
+    private readonly Dictionary<TabId, Border> _tabBars = [];
+    private readonly Dictionary<TabId, IdleMark> _tabIdleMarks = [];
+    private readonly Spinner _activitySpinner = new(12) { Margin = new Thickness(0, 0, 8, 0) };
+    private readonly StackPanel _activityRow = new() { Orientation = Orientation.Horizontal, IsVisible = false };
+    // The Space that turned voice typing on or off, kept from the field.
+    private bool _swallowSpace;
+    // « Ouvrir le dossier », on a computer only.
+    private Button? _folderButton;
     private readonly DockPanel _listPane = new();
     private readonly DockPanel _conversationPane = new();
     private readonly StackPanel _tabList = new() { Margin = new Thickness(8, 0, 16, 12) };
@@ -155,13 +173,40 @@ public sealed class MainView : UserControl
             IsVisible = false,
             Cursor = new Cursor(StandardCursorType.Hand),
         }.Paint(Border.BackgroundProperty, Palette.Bubble).Paint(Border.BorderBrushProperty, Palette.Stroke);
+        if (Look.IsDesktop)
+        {
+            // The WPF app's pinned message: a floating card in the conversation's column, not a strip.
+            _sticky.CornerRadius = new CornerRadius(16);
+            _sticky.Padding = new Thickness(16, 10, 16, 10);
+            _sticky.BorderThickness = new Thickness(1);
+            _sticky.Margin = new Thickness(16, 6, 16, 0);
+            _sticky.MaxWidth = EntryView.ColumnWidth;
+            _sticky.BoxShadow = BoxShadows.Parse("0 2 12 0 #40000000");
+        }
         this.Paint(BackgroundProperty, Palette.Background);
         // On a phone, the bottom of the view follows the top of the keyboard, so the field stays in sight.
-        Content = new InputPaneAwareDecorator { Child = _root, Behavior = InputPaneAwareBehavior.Resize };
+        if (Look.IsDesktop)
+        {
+            _zoomHost.Child = _root;
+            Content = _zoomHost;
+            AddHandler(KeyDownEvent, OnViewKey, RoutingStrategies.Tunnel);
+            AddHandler(PointerWheelChangedEvent, OnViewWheel, RoutingStrategies.Tunnel);
+        }
+        else
+        {
+            Content = new InputPaneAwareDecorator { Child = _root, Behavior = InputPaneAwareBehavior.Resize };
+        }
         BuildList();
         BuildConversation();
         _layout.Children.Add(_listPane);
-        Grid.SetColumn(_conversationPane, 1);
+        Grid.SetColumn(_splitter, 1);
+        _layout.Children.Add(_splitter);
+        _splitter.DragCompleted += (_, _) =>
+        {
+            _listWidth = _layout.ColumnDefinitions[0].ActualWidth;
+            SavePreferences();
+        };
+        Grid.SetColumn(_conversationPane, 2);
         _layout.Children.Add(_conversationPane);
         _tabsTimer.Tick += async (_, _) => await RefreshTabsAsync().ConfigureAwait(true);
         _conversationTimer.Tick += async (_, _) =>
@@ -211,6 +256,14 @@ public sealed class MainView : UserControl
             };
             if (top is Window window)
             {
+                // Windows' voice typing would go on listening after the window it wrote to is gone.
+                window.Closing += (_, _) =>
+                {
+                    if (_services?.VoiceTyping is { IsOn: true } voice)
+                    {
+                        voice.Toggle();
+                    }
+                };
                 window.Activated += (_, _) => SetActive(true);
                 window.Deactivated += (_, _) => SetActive(false);
             }
@@ -281,6 +334,16 @@ public sealed class MainView : UserControl
         _root.Children.Clear();
         _root.Children.Add(_layout);
         _attach.IsVisible = _services.Images is not null;
+        if (_folderButton is not null)
+        {
+            _folderButton.IsVisible = _services.WindowsPathOf is not null;
+        }
+        if (_services.Layout is IConversationLayoutStore preferences)
+        {
+            ConversationLayout kept = preferences.Load();
+            _listWidth = kept.ListWidth;
+            ApplyZoom(kept.Zoom);
+        }
         ApplyWidth(Bounds.Width);
         _tabsTimer.Start();
         _conversationTimer.Start();
@@ -303,6 +366,11 @@ public sealed class MainView : UserControl
 
     private void BuildList()
     {
+        if (Look.IsDesktop)
+        {
+            BuildDesktopList();
+            return;
+        }
         Grid header = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(Look.Space4, Look.Space2, Look.Space1, Look.Space2) };
         header.Children.Add(new TextBlock { Text = "Conversations", FontSize = 20, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0), TextTrimming = TextTrimming.CharacterEllipsis });
         Button menu = MenuButton();
@@ -312,6 +380,28 @@ public sealed class MainView : UserControl
         _listPane.Children.Add(header);
         _listPane.Children.Add(new ScrollViewer { Content = _tabList, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
         _listPane.Paint(BackgroundProperty, Palette.Card);
+    }
+
+    // On a computer, the WPF app's list: a toolbar with the menu and « Nouvelle fenêtre », and the tree of windows on
+    // the window's own background.
+    private void BuildDesktopList()
+    {
+        Button menu = MenuButton();
+        menu.Classes.Remove(Look.IconButton);
+        menu.Content = "☰";
+        menu.Padding = new Thickness(10, 4, 10, 4);
+        menu.Width = double.NaN;
+        menu.Height = double.NaN;
+        Button newWindow = new() { Content = "Nouvelle fenêtre", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(6, 0, 0, 0) };
+        newWindow.Click += async (_, _) => await RunWindowCommandAsync(services => services.Commands.OpenWindowAsync()).ConfigureAwait(true);
+        StackPanel toolbar = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, Look.Space2) };
+        toolbar.Children.Add(menu);
+        toolbar.Children.Add(newWindow);
+        DockPanel.SetDock(toolbar, Dock.Top);
+        _listPane.Children.Add(toolbar);
+        _tabList.Margin = new Thickness(0, 0, 6, 8);
+        _listPane.Children.Add(new ScrollViewer { Content = _tabList, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
+        _listPane.Margin = new Thickness(8, 8, 0, 8);
     }
 
     private void BuildConversation()
@@ -332,12 +422,35 @@ public sealed class MainView : UserControl
         Grid.SetColumn(menu, 3);
         header.Children.Add(menu);
         Border bar = new Border { Child = header, BorderThickness = new Thickness(0, 0, 0, 1) }.Paint(Border.BorderBrushProperty, Palette.Stroke);
+        if (Look.IsDesktop)
+        {
+            // The WPF app's header: a large title, the detail line, and text buttons; the menu stays in the list.
+            _title.FontSize = 22;
+            _title.TextTrimming = TextTrimming.None;
+            _title.TextWrapping = TextWrapping.Wrap;
+            _subtitle.FontSize = 14;
+            header.Margin = new Thickness(Look.Space4 + 8, Look.Space4, Look.Space2, Look.Space2);
+            terminal.Classes.Remove(Look.IconButton);
+            terminal.Content = "Terminal";
+            terminal.Width = double.NaN;
+            terminal.Height = double.NaN;
+            terminal.Padding = new Thickness(12, 6, 12, 6);
+            menu.IsVisible = false;
+            Button folder = new() { Content = "Ouvrir le dossier", Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            ToolTip.SetTip(folder, "Ouvre le dossier de l'onglet dans l'Explorateur");
+            folder.Click += (_, _) => OpenTabFolder();
+            _folderButton = folder;
+            Grid.SetColumn(folder, 3);
+            header.Children.Add(folder);
+            bar.BorderThickness = new Thickness(0);
+        }
         DockPanel.SetDock(bar, Dock.Top);
         _conversationPane.Children.Add(bar);
 
         _send.Click += async (_, _) => await SendAsync().ConfigureAwait(true);
         _prompt.TextChanged += (_, _) => UpdateSend();
         _prompt.AddHandler(KeyDownEvent, OnPromptKey, RoutingStrategies.Tunnel);
+        _prompt.AddHandler(TextInputEvent, OnPromptTextInput, RoutingStrategies.Tunnel);
         _attach.Click += async (_, _) => await PickImagesAsync().ConfigureAwait(true);
         _stop.Click += async (_, _) => await StopAsync().ConfigureAwait(true);
         // One rounded shape holds the field and its buttons, as in a messaging app: the paper clip on the left,
@@ -361,13 +474,30 @@ public sealed class MainView : UserControl
         _prompt.GotFocus += (_, _) => input.Paint(Border.BorderBrushProperty, Palette.Accent);
         _prompt.LostFocus += (_, _) => input.Paint(Border.BorderBrushProperty, Palette.Stroke);
         StackPanel bottom = new() { MaxWidth = EntryView.ColumnWidth, Margin = new Thickness(Look.Space3, Look.Space1, Look.Space3, Look.Space2) };
-        bottom.Children.Add(_activity.Paint(TextBlock.ForegroundProperty, Palette.Accent));
+        if (Look.IsDesktop)
+        {
+            // The WPF app's activity line: a spinner, then the words in the secondary color.
+            _activity.Margin = new Thickness(0);
+            _activity.VerticalAlignment = VerticalAlignment.Center;
+            _activityRow.Margin = new Thickness(14, 0, 0, 6);
+            _activityRow.Children.Add(_activitySpinner);
+            _activityRow.Children.Add(_activity.Paint(TextBlock.ForegroundProperty, Palette.Secondary));
+            bottom.Children.Add(_activityRow);
+        }
+        else
+        {
+            bottom.Children.Add(_activity.Paint(TextBlock.ForegroundProperty, Palette.Accent));
+        }
         bottom.Children.Add(_promptCard);
         bottom.Children.Add(_thumbnails);
         bottom.Children.Add(input);
         bottom.Children.Add(_status.Paint(TextBlock.ForegroundProperty, Palette.Secondary));
         _clearField.Click += async (_, _) => await ClearFieldAsync().ConfigureAwait(true);
         bottom.Children.Add(_clearField);
+        if (Look.IsDesktop)
+        {
+            _statusLine.Margin = new Thickness(2, 6, 0, 0);
+        }
         bottom.Children.Add(_statusLine.Paint(TextBlock.ForegroundProperty, Palette.Secondary));
         DockPanel.SetDock(bottom, Dock.Bottom);
         _conversationPane.Children.Add(bottom);
@@ -458,6 +588,23 @@ public sealed class MainView : UserControl
         {
             button.BringIntoView();
             button.Focus();
+        }
+    }
+
+    // Opens the selected tab's folder in the Explorer, as « Ouvrir le dossier » of the WPF app.
+    private void OpenTabFolder()
+    {
+        if (_services?.WindowsPathOf is not Func<string, string> windowsPathOf || _selected is not TabId tabId || !_current.TryGetValue(tabId, out ConversationTab? tab))
+        {
+            return;
+        }
+        try
+        {
+            using System.Diagnostics.Process? process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", windowsPathOf(tab.Cwd)) { UseShellExecute = true });
+        }
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            _status.Text = "Le dossier n'a pas pu être ouvert : " + exception.Message;
         }
     }
 
@@ -583,6 +730,50 @@ public sealed class MainView : UserControl
         return status;
     }
 
+    // Ctrl and plus, minus or 0 zoom the whole view, as in the WPF app and ClaudeSessions' terminals.
+    private void OnViewKey(object? sender, KeyEventArgs e)
+    {
+        if (e.KeyModifiers != KeyModifiers.Control)
+        {
+            return;
+        }
+        ZoomGesture? gesture = e.Key switch
+        {
+            Key.OemPlus or Key.Add => ZoomGesture.In,
+            Key.OemMinus or Key.Subtract => ZoomGesture.Out,
+            Key.D0 or Key.NumPad0 => ZoomGesture.Reset,
+            _ => null,
+        };
+        if (gesture is ZoomGesture zoom)
+        {
+            ApplyZoom(ViewZoom.Next(_zoom, zoom));
+            SavePreferences();
+            e.Handled = true;
+        }
+    }
+
+    // Ctrl and the wheel zoom too, before the conversation's scroller takes the wheel.
+    private void OnViewWheel(object? sender, PointerWheelEventArgs e)
+    {
+        if (e.KeyModifiers == KeyModifiers.Control && e.Delta.Y != 0)
+        {
+            ApplyZoom(ViewZoom.Next(_zoom, e.Delta.Y > 0 ? ZoomGesture.In : ZoomGesture.Out));
+            SavePreferences();
+            e.Handled = true;
+        }
+    }
+
+    private void ApplyZoom(double zoom)
+    {
+        _zoom = zoom;
+        _zoomHost.LayoutTransform = new ScaleTransform(zoom, zoom);
+    }
+
+    private void SavePreferences()
+    {
+        _services?.Layout?.Save(new ConversationLayout(_zoom, _listWidth));
+    }
+
     // Side by side when there is room; one pane at a time on a narrow screen.
     private void ApplyWidth(double width)
     {
@@ -594,7 +785,11 @@ public sealed class MainView : UserControl
         if (_narrow)
         {
             _layout.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
+            _layout.ColumnDefinitions[0].MinWidth = 0;
+            _layout.ColumnDefinitions[0].MaxWidth = double.PositiveInfinity;
             _layout.ColumnDefinitions[1].Width = new GridLength(0);
+            _layout.ColumnDefinitions[2].Width = new GridLength(0);
+            _splitter.IsVisible = false;
             Grid.SetColumn(_conversationPane, 0);
             bool showConversation = _selected is not null && _conversationPane.IsVisible && !_listPane.IsVisible;
             _listPane.IsVisible = !showConversation;
@@ -603,9 +798,13 @@ public sealed class MainView : UserControl
         }
         else
         {
-            _layout.ColumnDefinitions[0].Width = new GridLength(ListWidth);
-            _layout.ColumnDefinitions[1].Width = new GridLength(1, GridUnitType.Star);
-            Grid.SetColumn(_conversationPane, 1);
+            _layout.ColumnDefinitions[0].Width = new GridLength(_listWidth);
+            _layout.ColumnDefinitions[0].MinWidth = ConversationLayout.MinListWidth;
+            _layout.ColumnDefinitions[0].MaxWidth = ConversationLayout.MaxListWidth;
+            _layout.ColumnDefinitions[1].Width = Look.IsDesktop ? GridLength.Auto : new GridLength(0);
+            _layout.ColumnDefinitions[2].Width = new GridLength(1, GridUnitType.Star);
+            _splitter.IsVisible = Look.IsDesktop;
+            Grid.SetColumn(_conversationPane, 2);
             _listPane.IsVisible = true;
             _conversationPane.IsVisible = true;
             _back.IsVisible = false;
@@ -673,6 +872,10 @@ public sealed class MainView : UserControl
     {
         _tabList.Children.Clear();
         _tabButtons.Clear();
+        _tabSpinners.Clear();
+        _tabBars.Clear();
+        _tabIdleMarks.Clear();
+        _windowMarks.Clear();
         if (tabs.Count == 0)
         {
             _tabList.Children.Add(EntryView.Secondary("Aucun onglet ouvert dans ClaudeSessions."));
@@ -680,6 +883,11 @@ public sealed class MainView : UserControl
         foreach (IGrouping<int, ConversationTab> window in tabs.GroupBy(tab => tab.Window))
         {
             WindowId windowId = window.First().WindowId;
+            if (Look.IsDesktop)
+            {
+                AddDesktopWindow(window.Key, windowId, [.. window]);
+                continue;
+            }
             // A discreet caption per window, as the sections of a settings page, that renames the window.
             Grid header = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(Look.Space2 + 2, Look.Space4, 0, Look.Space1) };
             header.Children.Add(new WindowHeader(window.Key, window.First().WindowName, typed => _ = RenameWindowAsync(windowId, typed), () => _ = AfterRenameAsync()));
@@ -706,8 +914,59 @@ public sealed class MainView : UserControl
         PaintTabs();
     }
 
+    // On a computer, a window as a node of the WPF app's tree: a chevron folds it, its name renames it, « + » opens a
+    // tab in it; folded, its header takes the most urgent color of its tabs and their spinner.
+    private void AddDesktopWindow(int number, WindowId windowId, IReadOnlyList<ConversationTab> tabs)
+    {
+        bool folded = _foldedWindows.Contains(windowId);
+        Button chevron = new() { Content = folded ? "›" : "⌄", FontSize = 13, Padding = new Thickness(6, 0, 6, 2), Width = 26, VerticalAlignment = VerticalAlignment.Center };
+        chevron.Classes.Add(Look.TextButton);
+        chevron.Paint(ForegroundProperty, Palette.Secondary);
+        ToolTip.SetTip(chevron, folded ? "Déplier la fenêtre" : "Replier la fenêtre");
+        chevron.Click += (_, _) =>
+        {
+            if (!_foldedWindows.Remove(windowId))
+            {
+                _foldedWindows.Add(windowId);
+            }
+            RebuildList([.. _current.Values]);
+        };
+        Spinner spinner = new(10) { Margin = new Thickness(0, 0, 6, 0), IsVisible = false };
+        WindowHeader name = new(number, tabs[0].WindowName, typed => _ = RenameWindowAsync(windowId, typed), () => _ = AfterRenameAsync());
+        Button add = new() { Content = "+", FontSize = 15, Padding = new Thickness(8, 0, 8, 1), VerticalAlignment = VerticalAlignment.Center };
+        add.Classes.Add(Look.TextButton);
+        add.Paint(ForegroundProperty, Palette.Secondary);
+        ToolTip.SetTip(add, "Nouvel onglet dans cette fenêtre");
+        add.Click += async (_, _) => await RunWindowCommandAsync(services => services.Commands.OpenTabAsync(windowId)).ConfigureAwait(true);
+        Grid row = new() { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto") };
+        row.Children.Add(chevron);
+        Grid.SetColumn(spinner, 1);
+        row.Children.Add(spinner);
+        Grid.SetColumn(name, 2);
+        row.Children.Add(name);
+        Grid.SetColumn(add, 3);
+        row.Children.Add(add);
+        Border frame = new() { Child = row, CornerRadius = new CornerRadius(4), Padding = new Thickness(0, 1, 0, 1), Margin = new Thickness(0, 4, 0, 1) };
+        _tabList.Children.Add(frame);
+        _windowMarks.Add(new WindowMarks(windowId, frame, spinner, [.. tabs.Select(tab => tab.Id)]));
+        if (folded)
+        {
+            return;
+        }
+        foreach (ConversationTab tab in tabs)
+        {
+            Button button = TabButton(tab);
+            _tabButtons[tab.Id] = button;
+            _tabList.Children.Add(button);
+        }
+    }
+
     private Button TabButton(ConversationTab tab)
     {
+        if (Look.IsDesktop)
+        {
+            return DesktopTabButton(tab);
+        }
         StackPanel texts = new();
         texts.Children.Add(new TextBlock { Text = tab.Title, FontSize = Look.BodySize, FontWeight = FontWeight.Medium, TextTrimming = TextTrimming.CharacterEllipsis });
         texts.Children.Add(new TextBlock { Text = Wording.FolderName(tab.Cwd), FontSize = Look.CaptionSize, Margin = new Thickness(0, 1, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis }.Paint(TextBlock.ForegroundProperty, Palette.Tertiary));
@@ -730,9 +989,50 @@ public sealed class MainView : UserControl
         return button;
     }
 
+    // On a computer, the WPF app's row: one line, the mark then the title and the folder in small secondary type,
+    // under its window, and a short accent bar at the left of the selected tab.
+    private Button DesktopTabButton(ConversationTab tab)
+    {
+        Border bar = new Border { Width = 3, Height = 16, CornerRadius = new CornerRadius(1.5), Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, Opacity = 0 }
+            .Paint(Border.BackgroundProperty, Palette.Accent);
+        IdleMark idle = new(12) { IsVisible = false };
+        Spinner spinner = new(10) { HorizontalAlignment = HorizontalAlignment.Center, IsVisible = false };
+        Panel mark = new() { Width = 16, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+        mark.Children.Add(idle);
+        mark.Children.Add(spinner);
+        TextBlock title = new() { Text = tab.Title, FontSize = 14, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        TextBlock folder = new TextBlock { Text = Wording.FolderName(tab.Cwd), FontSize = 11, Margin = new Thickness(8, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis }
+            .Paint(TextBlock.ForegroundProperty, Palette.Secondary);
+        StackPanel texts = new() { Orientation = Orientation.Horizontal };
+        texts.Children.Add(title);
+        texts.Children.Add(folder);
+        DockPanel content = new();
+        DockPanel.SetDock(bar, Dock.Left);
+        DockPanel.SetDock(mark, Dock.Left);
+        content.Children.Add(bar);
+        content.Children.Add(mark);
+        content.Children.Add(texts);
+        Button button = new()
+        {
+            Content = content,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(4, 8, 6, 8),
+            Margin = new Thickness(22, 0, 0, 1),
+            Background = Brushes.Transparent,
+            CornerRadius = new CornerRadius(4),
+        };
+        _tabSpinners[tab.Id] = spinner;
+        _tabBars[tab.Id] = bar;
+        _tabIdleMarks[tab.Id] = idle;
+        button.Click += async (_, _) => await SelectAsync(tab.Id).ConfigureAwait(true);
+        return button;
+    }
+
     // ClaudeSessions' colors and working dot, as it publishes them; the selected tab is shaded otherwise.
     private void PaintTabs()
     {
+        PaintWindows();
         foreach ((TabId tabId, Button button) in _tabButtons)
         {
             if (ColorOf(tabId) is string color)
@@ -748,10 +1048,46 @@ public sealed class MainView : UserControl
                 button.ClearValue(BackgroundProperty);
                 button.Background = Brushes.Transparent;
             }
+            TabMark tabMark = _published.TryGetValue(tabId, out TabState? state) ? state.Mark : TabMark.None;
             if (button.Content is DockPanel { Children: [TextBlock mark, ..] })
             {
-                PaintMark(mark, _published.TryGetValue(tabId, out TabState? state) ? state.Mark : TabMark.None);
+                PaintMark(mark, tabMark);
             }
+            // On a computer, the WPF app's marks: the spinner while the session works, the boxed ✳ while it waits, and a
+            // bar for the selected tab.
+            if (_tabSpinners.TryGetValue(tabId, out Spinner? spinner))
+            {
+                spinner.IsVisible = tabMark == TabMark.Working;
+            }
+            if (_tabIdleMarks.TryGetValue(tabId, out IdleMark? idle))
+            {
+                idle.IsVisible = tabMark == TabMark.Idle;
+            }
+            if (_tabBars.TryGetValue(tabId, out Border? bar))
+            {
+                bar.Opacity = tabId == _selected ? 1 : 0;
+            }
+        }
+    }
+
+    // A folded window's header takes the most urgent color of its hidden tabs, orange before green, and their spinner.
+    private void PaintWindows()
+    {
+        foreach (WindowMarks marks in _windowMarks)
+        {
+            bool folded = _foldedWindows.Contains(marks.Id);
+            string[] colors = folded ? [.. marks.Tabs.Select(ColorOf).OfType<string>()] : [];
+            string? color = colors.Contains(Palette.Approval) ? Palette.Approval : colors.FirstOrDefault();
+            if (color is not null)
+            {
+                marks.Frame.Paint(Border.BackgroundProperty, color);
+            }
+            else
+            {
+                marks.Frame.ClearValue(Border.BackgroundProperty);
+                marks.Frame.Background = Brushes.Transparent;
+            }
+            marks.Spinner.IsVisible = folded && marks.Tabs.Any(tabId => _published.TryGetValue(tabId, out TabState? state) && state.Mark == TabMark.Working);
         }
     }
 
@@ -927,6 +1263,7 @@ public sealed class MainView : UserControl
         _status.Text = "";
         _shownSession = null;
         _activity.IsVisible = false;
+        _activityRow.IsVisible = false;
         _stop.IsVisible = false;
         _clearField.IsVisible = false;
         _compaction = null;
@@ -1012,6 +1349,7 @@ public sealed class MainView : UserControl
         TurnProgress? progress = TurnActivity.Of(conversation, now);
         bool compacting = CompactionActivity.IsUnderWay(_compaction, conversation, now);
         _activity.IsVisible = compacting || progress is not null;
+        _activityRow.IsVisible = _activity.IsVisible;
         if (compacting)
         {
             _activity.Text = Wording.Activity(_compaction!, now);
@@ -1052,20 +1390,54 @@ public sealed class MainView : UserControl
             {
                 if (segment > 0)
                 {
-                    inlines.Add(new Run(" │ "));
+                    inlines.Add(Look.IsDesktop ? new Run("  |  ") { Foreground = Faint(null) } : new Run(" │ "));
                 }
                 foreach (StatusPart part in segments[segment].Parts)
                 {
-                    Run run = new(part switch { StatusText text => text.Text, StatusGauge gauge => gauge.Text, _ => "" });
-                    if (part.Color is StatusColor color)
-                    {
-                        run.Foreground = new SolidColorBrush(Color.FromRgb(color.Red, color.Green, color.Blue));
-                    }
-                    inlines.Add(run);
+                    inlines.Add(Look.IsDesktop ? DesktopInline(part) : TextInline(part));
                 }
             }
         }
         _statusLine.Inlines = inlines;
+    }
+
+    private static Run TextInline(StatusPart part)
+    {
+        Run run = new(part switch { StatusText text => text.Text, StatusGauge gauge => gauge.Text, _ => "" });
+        if (part.Color is StatusColor color)
+        {
+            run.Foreground = BrushOf(color);
+        }
+        return run;
+    }
+
+    // On a computer, the WPF app's status line: gauges as pies, dim parts and separators faint.
+    private Inline DesktopInline(StatusPart part)
+    {
+        return part switch
+        {
+            StatusGauge gauge => new InlineUIContainer(StatusPie.Of(gauge, part.Color is StatusColor color ? BrushOf(color) : SecondaryBrush())) { BaselineAlignment = BaselineAlignment.Center },
+            StatusText { Dim: true } text => new Run(text.Text) { Foreground = Faint(text.Color) },
+            StatusText text => TextInline(text),
+            _ => new Run(),
+        };
+    }
+
+    private static SolidColorBrush BrushOf(StatusColor color)
+    {
+        return new SolidColorBrush(Color.FromRgb(color.Red, color.Green, color.Blue));
+    }
+
+    private IBrush SecondaryBrush()
+    {
+        return this.TryFindResource(Palette.Secondary, ActualThemeVariant, out object? found) && found is IBrush brush ? brush : Brushes.Gray;
+    }
+
+    // The color at a little over half its strength, as the WPF app draws the separators and the dim parts.
+    private IBrush Faint(StatusColor? color)
+    {
+        IBrush brush = color is StatusColor rgb ? BrushOf(rgb) : SecondaryBrush();
+        return brush is ISolidColorBrush solid ? new SolidColorBrush(solid.Color, 0.55) : brush;
     }
 
     // Draws again only the entries that changed, usually the last one and the new ones. A partial conversation,
@@ -1074,7 +1446,13 @@ public sealed class MainView : UserControl
     {
         _title.Text = tab.Title;
         int prompts = conversation?.Entries.OfType<UserPrompt>().Count() ?? 0;
-        _subtitle.Text = partial ? Wording.FolderName(tab.Cwd) : $"{Wording.FolderName(tab.Cwd)} · {prompts} message{(prompts > 1 ? "s" : "")}";
+        // On a computer, the WPF app's detail line names the session too.
+        string session = Look.IsDesktop ? $" · session {tab.Session.ToString()[..8]}" : "";
+        _subtitle.Text = partial ? Wording.FolderName(tab.Cwd) + session : $"{Wording.FolderName(tab.Cwd)}{session} · {prompts} message{(prompts > 1 ? "s" : "")}";
+        if (TopLevel.GetTopLevel(this) is Window window)
+        {
+            window.Title = $"{tab.Title} — Conversations";
+        }
         IReadOnlyList<ConversationEntry> entries = conversation?.Entries ?? [];
         if (!partial)
         {
@@ -1386,6 +1764,10 @@ public sealed class MainView : UserControl
 
     private void OnPromptKey(object? sender, KeyEventArgs e)
     {
+        if (_services?.VoiceTyping is IVoiceTyping voice && HandleVoiceTypingKey(voice, e))
+        {
+            return;
+        }
         // On a phone, the keyboard's Enter writes a new line; the button sends.
         if (e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift) && !OperatingSystem.IsAndroid())
         {
@@ -1397,6 +1779,39 @@ public sealed class MainView : UserControl
             e.Handled = true;
             _ = PasteAsync();
         }
+    }
+
+    // Space in the empty field turns Windows' voice typing on, as in Claude Code and the WPF app; it stays on after a
+    // send, until Space is pressed again. Escape closes Windows' panel, which this view then forgets.
+    private bool HandleVoiceTypingKey(IVoiceTyping voice, KeyEventArgs e)
+    {
+        if (VoiceTypingKeys.Toggles(e.Key == Key.Space, e.KeyModifiers != KeyModifiers.None, string.IsNullOrEmpty(_prompt.Text), voice.IsOn))
+        {
+            voice.Toggle();
+            _status.Text = voice.IsOn
+                ? "Saisie vocale activée : parle, puis Entrée pour envoyer. Espace pour l'arrêter."
+                : "Saisie vocale arrêtée.";
+            _swallowSpace = true;
+            e.Handled = true;
+            return true;
+        }
+        if (e.Key == Key.Escape && voice.IsOn)
+        {
+            voice.Forget();
+            _status.Text = "Saisie vocale arrêtée.";
+        }
+        return false;
+    }
+
+    // The space of the key that toggled voice typing never reaches the field, even when the text comes apart from
+    // the key.
+    private void OnPromptTextInput(object? sender, TextInputEventArgs e)
+    {
+        if (_swallowSpace && e.Text == " ")
+        {
+            e.Handled = true;
+        }
+        _swallowSpace = false;
     }
 
     private async Task SendAsync()
@@ -1830,7 +2245,7 @@ public sealed class MainView : UserControl
 
     private bool IsRenaming()
     {
-        return _tabList.Children.OfType<Grid>().SelectMany(header => header.Children.OfType<WindowHeader>()).Any(header => header.IsEditing);
+        return _tabList.GetLogicalDescendants().OfType<WindowHeader>().Any(header => header.IsEditing);
     }
 
     private async Task RunWindowCommandAsync(Func<ConversationServices, Task<WindowOutcome>> command)

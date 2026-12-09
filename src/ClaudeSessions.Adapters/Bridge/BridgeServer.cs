@@ -12,7 +12,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using ClaudeSessions.Adapters.Files;
 using ClaudeSessions.Adapters.Transcripts;
-using ClaudeSessions.Core.Transcripts.Application;
 using ClaudeSessions.Core.Transcripts.Interfaces;
 
 namespace ClaudeSessions.Adapters.Bridge;
@@ -224,18 +223,6 @@ public sealed class BridgeServer : IDisposable
         }
     }
 
-    // Under a name of its own, never over an existing file; the device chooses neither the name nor the folder.
-    private static string SaveImage(BridgeImages images, byte[] data, string extension)
-    {
-        Directory.CreateDirectory(images.Folder);
-        string name = ImagePrompt.FileName(DateTime.Now, extension);
-        using (FileStream file = new(Path.Combine(images.Folder, name), FileMode.CreateNew, FileAccess.Write))
-        {
-            file.Write(data);
-        }
-        return images.WslFolder.TrimEnd('/') + "/" + name;
-    }
-
     private static void ReleaseQuietly(SemaphoreSlim semaphore)
     {
         try
@@ -265,7 +252,7 @@ public sealed class BridgeServer : IDisposable
                     return new BridgeResponse(request.Id) { Answer = await SessionCommandProtocol.AnswerAsync(line, _commands).ConfigureAwait(false) };
                 case BridgeOperations.Image when _images is BridgeImages images && request.Data is { Length: > 0 and <= MaxImageBytes } data
                     && request.Name?.TrimStart('.').ToLowerInvariant() is string extension && ImageExtensions.Contains(extension):
-                    return new BridgeResponse(request.Id) { Path = SaveImage(images, data, extension) };
+                    return new BridgeResponse(request.Id) { Path = new LocalImageDrop(images).Save(data, extension) };
                 default:
                     return refused;
             }

@@ -52,10 +52,37 @@ internal static class Program
             // The Firebase account and the transcripts read stay with this Windows user, outside the copied folder.
             string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ConversationsAvalonia");
             Directory.CreateDirectory(data);
-            return () => BridgeSetup.ConnectAsync(folder, Path.Combine(data, "firebase-refresh-token"), Path.Combine(data, "transcripts"), GoogleSignIn.IdTokenAsync);
+            return async () => OnThisComputer(await BridgeSetup.ConnectAsync(folder, Path.Combine(data, "firebase-refresh-token"), Path.Combine(data, "transcripts"), GoogleSignIn.IdTokenAsync).ConfigureAwait(false));
         }
         BridgeRoots roots = LocalRoots();
-        return () => Task.FromResult(ConversationServices.Local(roots, new SessionCommandPipe()));
+        return () => Task.FromResult(OnThisComputer(OnWindows(ConversationServices.Local(roots, new SessionCommandPipe()))));
+    }
+
+    // What a computer adds to the services, through the bridge or not: the window's zoom and list width kept between
+    // runs, and Windows' voice typing.
+    private static ConversationServices OnThisComputer(ConversationServices services)
+    {
+        return services with
+        {
+            Layout = new ConversationLayoutFile(AppPaths.ConversationsPreferencesFile),
+            VoiceTyping = OperatingSystem.IsWindows() ? new WindowsVoiceTyping() : null,
+        };
+    }
+
+    // On Windows, next to ClaudeSessions: the images of a message go to the folder the sessions read, as the bridge
+    // saves a phone's, and a tab's folder opens in the Explorer; elsewhere, as in WSL for development, neither.
+    private static ConversationServices OnWindows(ConversationServices services)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return services;
+        }
+        AppSettings settings = AppSettingsFile.Load(AppPaths.SettingsFile, WslDefaultDistribution.Read());
+        return services with
+        {
+            Images = new LocalImageDrop(new BridgeImages(settings.WindowsPathOf(settings.SessionImagesFolder), settings.SessionImagesFolder)),
+            WindowsPathOf = settings.WindowsPathOf,
+        };
     }
 
     // The files of ClaudeSessions on Windows; in WSL, the WSL files and the workspace of the Windows user.

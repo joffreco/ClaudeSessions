@@ -39,14 +39,11 @@ internal sealed class MainWindow : Window
     /// <summary>How often the shown conversation is read again; each read takes only what was added.</summary>
     private static readonly TimeSpan ConversationPeriod = TimeSpan.FromSeconds(1);
 
-    private const double MinZoom = 0.5;
-    private const double MaxZoom = 3.0;
-    private const double ZoomStep = 0.1;
 
     /// <summary>Height of a line of the conversation's text, for the distance one wheel notch scrolls.</summary>
     private const double WheelLineHeight = 20;
 
-    private readonly ZoomFile _zoomFile;
+    private readonly IConversationLayoutStore _preferences;
     private readonly ScaleTransform _scale = new(1, 1);
     private double _zoom;
     private readonly ConversationTabs _tabs;
@@ -170,7 +167,7 @@ internal sealed class MainWindow : Window
     /// <param name="prompts">The dialogs of Claude Code the hook offers, answered from the card above the field.</param>
     /// <param name="compactions">The compactions under way, as the hook signals them.</param>
     /// <param name="windowsPathOf">Turns a WSL path into the path Windows uses to reach it.</param>
-    /// <param name="zoomFile">Keeps the zoom of the window between two runs.</param>
+    /// <param name="preferences">Keeps the zoom of the window between two runs.</param>
     /// <param name="sessionImagesFolder">The WSL folder where pasted images are saved for the sessions.</param>
     /// <param name="settings">The settings, for the update.</param>
     public MainWindow(
@@ -182,7 +179,7 @@ internal sealed class MainWindow : Window
         IPermissionPrompts prompts,
         ICompactionSignals compactions,
         Func<string, string> windowsPathOf,
-        ZoomFile zoomFile,
+        IConversationLayoutStore preferences,
         string sessionImagesFolder,
         AppSettings settings)
     {
@@ -208,8 +205,8 @@ internal sealed class MainWindow : Window
             }
         };
         _prompt.PreviewDrop += (_, e) => e.Handled = _images.TryPaste(e.Data, fromClipboard: false);
-        _zoomFile = zoomFile;
-        _zoom = Math.Clamp(zoomFile.Load(), MinZoom, MaxZoom);
+        _preferences = preferences;
+        _zoom = preferences.Load().Zoom;
         Title = AppTitle;
         Width = 1100;
         Height = 820;
@@ -495,12 +492,12 @@ internal sealed class MainWindow : Window
         }
         else if (modifiers == ModifierKeys.Control && e.Key is Key.OemPlus or Key.Add or Key.OemMinus or Key.Subtract or Key.D0 or Key.NumPad0)
         {
-            ApplyZoom(e.Key switch
+            ApplyZoom(ViewZoom.Next(_zoom, e.Key switch
             {
-                Key.OemPlus or Key.Add => _zoom + ZoomStep,
-                Key.OemMinus or Key.Subtract => _zoom - ZoomStep,
-                _ => ZoomFile.Default,
-            });
+                Key.OemPlus or Key.Add => ZoomGesture.In,
+                Key.OemMinus or Key.Subtract => ZoomGesture.Out,
+                _ => ZoomGesture.Reset,
+            }));
             e.Handled = true;
         }
         base.OnPreviewKeyDown(e);
@@ -512,7 +509,7 @@ internal sealed class MainWindow : Window
     {
         if (Keyboard.Modifiers == ModifierKeys.Control)
         {
-            ApplyZoom(_zoom + Math.Sign(e.Delta) * ZoomStep);
+            ApplyZoom(ViewZoom.Next(_zoom, e.Delta > 0 ? ZoomGesture.In : ZoomGesture.Out));
             e.Handled = true;
         }
         base.OnPreviewMouseWheel(e);
@@ -520,10 +517,10 @@ internal sealed class MainWindow : Window
 
     private void ApplyZoom(double zoom)
     {
-        _zoom = Math.Round(Math.Clamp(zoom, MinZoom, MaxZoom), 2);
+        _zoom = zoom;
         _scale.ScaleX = _zoom;
         _scale.ScaleY = _zoom;
-        _zoomFile.Save(_zoom);
+        _preferences.Save(_preferences.Load() with { Zoom = _zoom });
     }
 
     // The wheel scrolls the conversation wherever the mouse is: over a code block or a tool's output,

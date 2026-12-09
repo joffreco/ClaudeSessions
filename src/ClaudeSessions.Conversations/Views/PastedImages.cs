@@ -5,6 +5,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
+using ClaudeSessions.Adapters.Bridge;
 using ClaudeSessions.Core.Transcripts.Application;
 
 namespace ClaudeSessions.Conversations.Views;
@@ -101,17 +102,13 @@ internal sealed class PastedImages
     // Saves an image as PNG in the WSL folder and returns its WSL path; null when it cannot be written.
     private string? Save(BitmapSource image)
     {
-        string name = ImagePrompt.FileName(DateTime.Now, "png");
-        string wslPath = $"{_wslFolder}/{name}";
         try
         {
-            string folder = _windowsPathOf(_wslFolder);
-            Directory.CreateDirectory(folder);
             PngBitmapEncoder encoder = new();
             encoder.Frames.Add(BitmapFrame.Create(image));
-            using FileStream stream = File.Create(Path.Combine(folder, name));
-            encoder.Save(stream);
-            return wslPath;
+            using MemoryStream png = new();
+            encoder.Save(png);
+            return new LocalImageDrop(new BridgeImages(_windowsPathOf(_wslFolder), _wslFolder)).Save(png.ToArray(), "png");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
         {

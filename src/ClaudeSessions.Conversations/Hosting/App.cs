@@ -66,7 +66,7 @@ internal sealed class App : Application
             new PermissionPromptFiles(AppPaths.SessionRecordsFolder),
             new CompactionSignalFiles(AppPaths.SessionRecordsFolder),
             settings.WindowsPathOf,
-            new ZoomFile(AppPaths.ConversationsPreferencesFile),
+            new ConversationLayoutFile(AppPaths.ConversationsPreferencesFile),
             settings.SessionImagesFolder,
             settings);
         window.SetResourceReference(Control.BackgroundProperty, "ApplicationBackgroundBrush");

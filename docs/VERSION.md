@@ -20,6 +20,10 @@ No tag exists yet; this entry covers everything since `d20822c`: window names, t
 - Limit: a compaction blocked by another `PreCompact` hook, failing or cancelled may leave the file; Conversations stops counting it at the first transcript entry after its start, or after 5 minutes. Whether Escape cancels a compaction is unverified, so **Stop** is hidden during one (and a rewind is refused).
 - Fix: an agent's report handed to Claude mid-turn no longer shows as a user prompt. The phone's transcript snapshots move to format version 2 and are read again once: one full reread per tab on the phone, no action needed.
 - An interrupted Conversations-only update leaves the marker `Conversations.updating` in the installation folder; every later `-ConversationsOnly` run is refused until a full update repairs it (the full install removes the marker).
+- The Avalonia Conversations on a computer is restyled to match the Windows one (palette, Segoe UI Variable, 1100 x 820 window, foldable windows, status line with pie gauges); the phone keeps its look. No deploy action.
+- `conversations.json` now holds `Zoom` and `ListWidth` (zoom 0.5 to 3, list 200 to 600 px), written by `ConversationLayoutFile` for both Conversations apps; the old `{"Zoom":..}` file is read as is and gets the default width. A rollback to a build that reads `Zoom` alone ignores `ListWidth`; nothing is lost. `Hosting/ZoomFile.cs` is gone.
+- Pasted images are saved by `LocalImageDrop` (shared by the bridge and the Windows Conversations) in the session images folder, which fixes pasting in the Avalonia Conversations on a computer; no setting changes.
+- Windows voice typing from the Avalonia Conversations (`Space` in the empty field presses `Win+H`) needs a computer with Windows voice typing available; nothing to install.
 
 ### Manual deployment steps
 Run these in order:
@@ -45,6 +49,7 @@ Run these in order:
    ```
 
 ### Notes
+- The restyle, the splitter, the zoom, the voice typing and the image paste of the Avalonia Conversations need only a Conversations update (☰ → « Vérifier les mises à jour » in Conversations); no ClaudeSessions or WSL step.
 - The compaction display and the mid-turn message fix need only a Conversations update (☰ → « Vérifier les mises à jour » in Conversations), provided the full install of `128ab9c` (step 2) was done first; the phone fix reaches the phone with the Android app's own update.
 - Verify the compaction display: run `/compact` in a tab; the selected tab shows « Compaction de la conversation · N s » and it disappears at the end. `~/.claude/settings.json` lists `PreCompact` and `PostCompact` after `setup.sh`.
 - Verify: `%LOCALAPPDATA%\Programs\ClaudeSessions\Conversations\Conversations.exe` exists, no `Conversations.*` file remains at the root of `%LOCALAPPDATA%\Programs\ClaudeSessions`, and a window renamed with the ✎ pencil in Conversations keeps its name after ClaudeSessions restarts (`name` in `workspace.json`).

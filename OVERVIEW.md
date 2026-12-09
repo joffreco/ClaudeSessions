@@ -15,7 +15,7 @@
 - Tests: xUnit 2.9.2, Microsoft.Extensions.TimeProvider.Testing (tests/ClaudeSessions.Tests/ClaudeSessions.Tests.csproj)
 
 ## Structure
-- src/ClaudeSessions.Core: domain (Workspace, SessionWindow, SessionTab, ClosedTab, ids) and services (workspace, sync, zoom, wheel scroll) (src/ClaudeSessions.Core)
+- src/ClaudeSessions.Core: domain (Workspace, SessionWindow, SessionTab, ClosedTab, ids) and services (workspace, sync, zoom, wheel scroll, Conversations layout and voice typing keys) (src/ClaudeSessions.Core)
 - src/ClaudeSessions.Adapters: JSON stores, settings file, hook record reader, OSC title parser, WSL command line, DTOs (src/ClaudeSessions.Adapters)
 - src/ClaudeSessions.Terminal: the terminal of a tab, ConPTY process and Windows Terminal control, shared by the apps that host sessions (src/ClaudeSessions.Terminal)
 - src/ClaudeSessions.Windows: WPF hosting, keyboard router, single-instance gate, views (src/ClaudeSessions.Windows)

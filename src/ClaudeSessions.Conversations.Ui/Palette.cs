@@ -77,6 +77,36 @@ internal static class Palette
         [Approval] = 0x66F7931E,
     };
 
+    // On a computer, the colors of the former WPF app (its Views/Palette.cs), which kept the stock Fluent roles: softer
+    // text, the Windows green for an idle tab and a stronger green for a finished one.
+    private static readonly Dictionary<string, uint> DesktopDark = new()
+    {
+        [Text] = 0xFFCCCCCC,
+        [Secondary] = 0xFF9A9A9A,
+        [Tertiary] = 0xFF767676,
+        [Card] = 0xFF141414,
+        [Bubble] = 0xFF1C1C1C,
+        [Stroke] = 0xFF262626,
+        [Subtle] = 0xFF1E1E1E,
+        [AnswerRule] = 0x993A96DD,
+        [Success] = 0xFF16C60C,
+        [Finished] = 0x5516C60C,
+    };
+
+    private static readonly Dictionary<string, uint> DesktopLight = new()
+    {
+        [Text] = 0xFF383A42,
+        [Secondary] = 0xFF5C5F69,
+        [Tertiary] = 0xFF8A8C94,
+        [Card] = 0xFFF2F2F2,
+        [Bubble] = 0xFFECECEC,
+        [Stroke] = 0xFFE0E0E0,
+        [Subtle] = 0xFFEAEAEA,
+        [AnswerRule] = 0x990184BC,
+        [Success] = 0xFF16C60C,
+        [Finished] = 0x5516C60C,
+    };
+
     // The resources of the Fluent theme that its controls draw with, given the colors above, so that buttons,
     // fields and menus share them without a style on each.
     private static readonly (string Fluent, string Ours)[] FluentColors =
@@ -138,14 +168,28 @@ internal static class Palette
     {
         // On a phone's OLED screen, true black turns the pixels off; cards and bubbles stay a shade lighter.
         Dictionary<string, uint> dark = new(Dark);
+        Dictionary<string, uint> light = new(Light);
         if (OperatingSystem.IsAndroid())
         {
             dark[Background] = 0xFF000000;
         }
+        else
+        {
+            Override(dark, DesktopDark);
+            Override(light, DesktopLight);
+        }
         resources.ThemeDictionaries[ThemeVariant.Dark] = DictionaryOf(dark, DarkAccentStates);
-        resources.ThemeDictionaries[ThemeVariant.Light] = DictionaryOf(Light, LightAccentStates);
+        resources.ThemeDictionaries[ThemeVariant.Light] = DictionaryOf(light, LightAccentStates);
         resources["ControlCornerRadius"] = new CornerRadius(Look.RadiusSmall + 4);
         resources["OverlayCornerRadius"] = new CornerRadius(Look.RadiusMedium);
+    }
+
+    private static void Override(Dictionary<string, uint> colors, Dictionary<string, uint> overrides)
+    {
+        foreach ((string key, uint color) in overrides)
+        {
+            colors[key] = color;
+        }
     }
 
     /// <summary>Binds a property of a control to one of the colors, so that it follows the mode.</summary>

@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Themes.Fluent;
 
@@ -35,7 +36,18 @@ public sealed class ConversationsApplication : Application
         switch (ApplicationLifetime)
         {
             case IClassicDesktopStyleApplicationLifetime desktop:
-                desktop.MainWindow = new Window { Title = "Conversations", Width = 1200, Height = 860, Content = new MainView(connect) };
+                // The size and the font of the former WPF app.
+                desktop.MainWindow = new Window
+                {
+                    Title = "Conversations",
+                    Width = 1100,
+                    Height = 820,
+                    MinWidth = 640,
+                    MinHeight = 400,
+                    WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                    FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"),
+                    Content = new MainView(connect),
+                };
                 break;
             case ISingleViewApplicationLifetime single:
                 single.MainView = new MainView(connect);

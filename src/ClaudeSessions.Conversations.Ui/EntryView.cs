@@ -238,23 +238,24 @@ internal static class EntryView
         return recall.Paint(TextBlock.ForegroundProperty, Palette.Secondary);
     }
 
-    // A progress update, written between two tool calls: smaller, in the color of the answers, so that a text shown
-    // as the last reply keeps its color once another reply follows it.
+    // A progress update, written between two tool calls: in the size and color of the answers, so that a text shown
+    // as the last reply looks the same once another reply follows it.
     private static StackPanel ProgressUpdate(string text)
     {
         StackPanel panel = MarkdownView.Of(text);
         panel.Margin = new Thickness(0, 2, 0, 2);
-        TextElement.SetFontSize(panel, Palette.CodeSize);
         return panel.Paint(TextElement.ForegroundProperty, Palette.Text);
     }
 
-    // The reasoning, shown in full: a label, then its Markdown in secondary color behind a rule on the left.
+    // The reasoning, shown in full: a muted label, then its Markdown in the size and color of the answers, behind a
+    // rule on the left that sets it apart from them.
     private static Border Thinking(string text)
     {
         StackPanel panel = new();
-        panel.Children.Add(new TextBlock { Text = "Réflexion", FontWeight = FontWeight.SemiBold, FontSize = Palette.CodeSize, Margin = new Thickness(0, 0, 0, 4) });
+        panel.Children.Add(new TextBlock { Text = "Réflexion", FontWeight = FontWeight.SemiBold, FontSize = Palette.CodeSize, Margin = new Thickness(0, 0, 0, 4) }
+            .Paint(TextBlock.ForegroundProperty, Palette.Secondary));
         panel.Children.Add(MarkdownView.Of(text));
-        panel.Paint(TextElement.ForegroundProperty, Palette.Secondary);
+        panel.Paint(TextElement.ForegroundProperty, Palette.Text);
         return new Border
         {
             Child = panel,

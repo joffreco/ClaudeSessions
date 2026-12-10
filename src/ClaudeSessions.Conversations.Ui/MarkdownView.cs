@@ -12,17 +12,22 @@ using MarkdownTableRow = ClaudeSessions.Adapters.Consignes.Markdown.TableRow;
 namespace ClaudeSessions.Conversations.Ui;
 
 /// <summary>
-/// Draws Markdown blocks as Avalonia controls, read only: selectable text, code blocks with a « Copier » button,
-/// lists, quotes, tables; a task's box shows its state in the source.
+/// Draws Markdown blocks as Avalonia controls: selectable text, code blocks with a « Copier » button, lists, quotes,
+/// tables. Read only, a task's box shows its state in the source; given a consigne's actions, its tasks tick, its
+/// result fields send, and its sections fold under their headings.
 /// </summary>
 internal static class MarkdownView
 {
+    private const string CallbackHint = "Cocher cette case prévient la session.";
+
     /// <summary>Draws a Markdown text.</summary>
     /// <param name="markdown">The text.</param>
+    /// <param name="actions">What the user can do in a consigne; null to draw it read only.</param>
     /// <returns>A panel of its blocks.</returns>
-    public static StackPanel Of(string markdown)
+    public static StackPanel Of(string markdown, IConsigneActions? actions = null)
     {
-        return PanelOf(MarkdownReader.Read(markdown).Blocks);
+        MarkdownDocument document = MarkdownReader.Read(markdown);
+        return new Drawing(actions).PanelOf(actions is null ? document.Blocks : SectionBlock.Group(document.Blocks));
     }
 
     /// <summary>
@@ -85,29 +90,210 @@ internal static class MarkdownView
         }.Paint(Border.BackgroundProperty, Palette.Card).Paint(Border.BorderBrushProperty, Palette.Stroke);
     }
 
-    private static StackPanel PanelOf(IEnumerable<MarkdownBlock> blocks)
+    // One drawing of a document: the actions of the consigne, if any, and its foldable sections, shown again when a
+    // task is ticked, since a section whose steps are all ticked folds by default.
+    private sealed class Drawing(IConsigneActions? actions)
     {
-        StackPanel panel = new();
-        foreach (MarkdownBlock block in blocks)
-        {
-            panel.Children.Add(BlockOf(block));
-        }
-        return panel;
-    }
+        private readonly List<Action> _sections = [];
 
-    private static Control BlockOf(MarkdownBlock block)
-    {
-        return block switch
+        public StackPanel PanelOf(IEnumerable<MarkdownBlock> blocks)
         {
-            HeadingBlock heading => HeadingOf(heading),
-            ParagraphBlock paragraph => TextOf(paragraph.Inlines),
-            CodeBlock code => CodeOf(code.Text, code.Language),
-            ListBlock list => ListOf(list),
-            QuoteBlock quote => QuoteOf(quote),
-            TableBlock table => TableOf(table),
-            ResultFieldBlock field => new TextBlock { Text = "Résultat à coller : " + field.Name, Margin = new Thickness(0, 0, 0, 8) }.Paint(TextBlock.ForegroundProperty, Palette.Secondary),
-            _ => new Border { Height = 1, Margin = new Thickness(0, 8, 0, 8) }.Paint(Border.BackgroundProperty, Palette.Stroke),
-        };
+            StackPanel panel = new();
+            foreach (MarkdownBlock block in blocks)
+            {
+                panel.Children.Add(BlockOf(block));
+            }
+            return panel;
+        }
+
+        private Control BlockOf(MarkdownBlock block)
+        {
+            return block switch
+            {
+                SectionBlock section when actions is not null => SectionOf(section, actions),
+                HeadingBlock heading => HeadingOf(heading),
+                ParagraphBlock paragraph => TextOf(paragraph.Inlines),
+                CodeBlock code => CodeOf(code.Text, code.Language),
+                ListBlock list => ListOf(list),
+                QuoteBlock quote => QuoteOf(quote),
+                TableBlock table => TableOf(table),
+                ResultFieldBlock field when actions is not null => ResultFieldOf(field, actions),
+                ResultFieldBlock field => new TextBlock { Text = "Résultat à coller : " + field.Name, Margin = new Thickness(0, 0, 0, 8) }.Paint(TextBlock.ForegroundProperty, Palette.Secondary),
+                _ => new Border { Height = 1, Margin = new Thickness(0, 8, 0, 8) }.Paint(Border.BackgroundProperty, Palette.Stroke),
+            };
+        }
+
+        // A heading with a chevron that folds what follows it; a check once every step in it is ticked.
+        private StackPanel SectionOf(SectionBlock section, IConsigneActions consigne)
+        {
+            SelectableTextBlock heading = HeadingOf(section.Heading);
+            heading.Margin = new Thickness(0);
+            heading.VerticalAlignment = VerticalAlignment.Center;
+            PathIcon chevron = Icons.Of(Icons.ChevronDown, 14);
+            TextBlock done = new TextBlock { Text = "✓", FontSize = heading.FontSize, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center }.Paint(TextBlock.ForegroundProperty, Palette.Success);
+            Button toggle = new() { Content = chevron, Width = 28, Height = 28, Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(-6, 0, 2, 0) };
+            toggle.Classes.Add(Look.TextButton);
+            DockPanel head = new() { Margin = new Thickness(0, 12, 0, 6) };
+            DockPanel.SetDock(toggle, Dock.Left);
+            DockPanel.SetDock(done, Dock.Right);
+            head.Children.Add(toggle);
+            head.Children.Add(done);
+            head.Children.Add(heading);
+            StackPanel body = PanelOf(section.Blocks);
+            StackPanel drawn = new() { Children = { head, body } };
+            bool Done()
+            {
+                IReadOnlyList<ListItemBlock> tasks = section.Tasks();
+                return tasks.Count > 0 && tasks.All(task => task.TickedInSource || (task.TaskIndex is int index && consigne.IsTicked(index)));
+            }
+            bool ByDefault(bool finished) => section.Heading.Folded || finished;
+            void Show(bool folded)
+            {
+                body.IsVisible = !folded;
+                chevron.Data = Geometry.Parse(folded ? Icons.ChevronRight : Icons.ChevronDown);
+                ToolTip.SetTip(toggle, folded ? "Déplier cette section" : "Replier cette section");
+            }
+            void Refresh()
+            {
+                bool finished = Done();
+                done.IsVisible = finished;
+                Show(consigne.IsFolded(section.Heading.Text, ByDefault(finished)));
+            }
+            toggle.Click += (_, _) =>
+            {
+                bool folded = body.IsVisible;
+                consigne.SetFolded(section.Heading.Text, folded, ByDefault(Done()));
+                Show(folded);
+            };
+            _sections.Add(Refresh);
+            Refresh();
+            return drawn;
+        }
+
+        private StackPanel ListOf(ListBlock list)
+        {
+            StackPanel panel = new() { Margin = new Thickness(0, 0, 0, 8) };
+            int number = list.Ordered ? Math.Max(list.Start, 1) : 1;
+            foreach (ListItemBlock item in list.Items)
+            {
+                Control marker = item.TaskIndex is int index
+                    ? BoxOf(item, index)
+                    : new TextBlock { Text = list.Ordered ? $"{number}." : "•", HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 8, 0) };
+                number++;
+                Grid row = new() { ColumnDefinitions = new ColumnDefinitions(item.Callback && actions is not null ? "28,Auto,*" : "28,0,*") };
+                row.Children.Add(marker);
+                if (item.Callback && actions is not null)
+                {
+                    TextBlock bell = new() { Text = "🔔", Margin = new Thickness(0, 0, 4, 0) };
+                    ToolTip.SetTip(bell, CallbackHint);
+                    Grid.SetColumn(bell, 1);
+                    row.Children.Add(bell);
+                }
+                StackPanel content = PanelOf(item.Blocks);
+                Grid.SetColumn(content, 2);
+                row.Children.Add(content);
+                panel.Children.Add(row);
+            }
+            return panel;
+        }
+
+        // A task's box: read only without actions; else ticked from the state, and ticking it may tell the session.
+        private CheckBox BoxOf(ListItemBlock item, int index)
+        {
+            CheckBox box = new()
+            {
+                IsChecked = item.TickedInSource || actions?.IsTicked(index) == true,
+                IsEnabled = actions is not null && !item.TickedInSource,
+                MinWidth = 0,
+                Padding = new Thickness(0),
+                VerticalAlignment = VerticalAlignment.Top,
+            };
+            if (actions is null)
+            {
+                return box;
+            }
+            if (item.Callback)
+            {
+                ToolTip.SetTip(box, CallbackHint);
+            }
+            box.IsCheckedChanged += (_, _) =>
+            {
+                bool ticked = box.IsChecked == true;
+                if (ticked == (item.TickedInSource || actions.IsTicked(index)))
+                {
+                    return;
+                }
+                if (!actions.Tick(item, ticked))
+                {
+                    box.IsChecked = !ticked;
+                    return;
+                }
+                foreach (Action refresh in _sections)
+                {
+                    refresh();
+                }
+            };
+            return box;
+        }
+
+        private Border QuoteOf(QuoteBlock quote)
+        {
+            return new Border
+            {
+                Child = PanelOf(quote.Blocks),
+                BorderThickness = new Thickness(3, 0, 0, 0),
+                Padding = new Thickness(12, 0, 0, 0),
+                Margin = new Thickness(0, 0, 0, 8),
+            }.Paint(Border.BorderBrushProperty, Palette.Accent);
+        }
+
+        // A field where the user pastes what the session asked for, and sends it.
+        private static Border ResultFieldOf(ResultFieldBlock field, IConsigneActions consigne)
+        {
+            const string SendLabel = "Envoyer à la session";
+            TextBox text = new()
+            {
+                Text = consigne.ResultOf(field.Name),
+                AcceptsReturn = true,
+                AcceptsTab = true,
+                FontFamily = Palette.CodeFont,
+                FontSize = Palette.CodeSize,
+                TextWrapping = TextWrapping.NoWrap,
+                MinHeight = 90,
+                MaxHeight = 320,
+            };
+            Button send = new() { Content = SendLabel, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0), Padding = new Thickness(12, 4, 12, 4) };
+            send.IsEnabled = (text.Text ?? "").Trim().Length > 0;
+            text.TextChanged += (_, _) =>
+            {
+                send.IsEnabled = (text.Text ?? "").Trim().Length > 0;
+                send.Content = SendLabel;
+            };
+            send.Click += (_, _) =>
+            {
+                if (consigne.SendResult(field.Name, text.Text ?? ""))
+                {
+                    send.Content = $"Envoyé ✓ {DateTime.Now:HH:mm}";
+                }
+            };
+            StackPanel panel = new()
+            {
+                Children =
+                {
+                    new TextBlock { Text = "Résultat à coller : " + field.Name, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 4) },
+                    text,
+                    send,
+                },
+            };
+            return new Border
+            {
+                Child = panel,
+                Padding = new Thickness(10),
+                CornerRadius = new CornerRadius(Look.RadiusSmall),
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 4, 0, 12),
+            }.Paint(Border.BorderBrushProperty, Palette.Accent);
+        }
     }
 
     private static SelectableTextBlock HeadingOf(HeadingBlock heading)
@@ -154,37 +340,6 @@ internal static class MarkdownView
             run.TextDecorations = TextDecorations.Underline;
         }
         return run;
-    }
-
-    private static StackPanel ListOf(ListBlock list)
-    {
-        StackPanel panel = new() { Margin = new Thickness(0, 0, 0, 8) };
-        int number = list.Ordered ? Math.Max(list.Start, 1) : 1;
-        foreach (ListItemBlock item in list.Items)
-        {
-            Control marker = item.TaskIndex is not null
-                ? new CheckBox { IsChecked = item.TickedInSource, IsEnabled = false, MinWidth = 0, Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Top }
-                : new TextBlock { Text = list.Ordered ? $"{number}." : "•", HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 8, 0) };
-            number++;
-            Grid row = new() { ColumnDefinitions = new ColumnDefinitions("28,*") };
-            row.Children.Add(marker);
-            StackPanel content = PanelOf(item.Blocks);
-            Grid.SetColumn(content, 1);
-            row.Children.Add(content);
-            panel.Children.Add(row);
-        }
-        return panel;
-    }
-
-    private static Border QuoteOf(QuoteBlock quote)
-    {
-        return new Border
-        {
-            Child = PanelOf(quote.Blocks),
-            BorderThickness = new Thickness(3, 0, 0, 0),
-            Padding = new Thickness(12, 0, 0, 0),
-            Margin = new Thickness(0, 0, 0, 8),
-        }.Paint(Border.BorderBrushProperty, Palette.Accent);
     }
 
     // Columns share the width in proportion to their longest text, within bounds, so that a column of numbers

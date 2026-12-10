@@ -19,6 +19,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using ClaudeSessions.Adapters;
+using ClaudeSessions.Adapters.Consignes;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Transcripts.Application;
 using ClaudeSessions.Core.Transcripts.Domain;
@@ -97,6 +98,16 @@ public sealed class MainView : UserControl
     private readonly TextBlock _statusLine = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 2, 0, 0), FontFamily = Palette.CodeFont, IsVisible = false };
     private readonly DispatcherTimer _tabsTimer = new() { Interval = TabsPeriod };
     private readonly DispatcherTimer _conversationTimer = new() { Interval = ConversationPeriod };
+    // The consignes of the selected tab's window, read every few seconds for the count on their button, and shown
+    // above the messages, in a row the splitter resizes, once opened.
+    private readonly DispatcherTimer _consignesTimer = new() { Interval = TimeSpan.FromSeconds(3) };
+    private readonly Grid _chatArea = new() { RowDefinitions = new RowDefinitions("0,0,*") };
+    private readonly GridSplitter _consignesSplitter = new() { Height = 5, ResizeDirection = GridResizeDirection.Rows, IsVisible = false };
+    private readonly Button _consignesButton = new() { Content = "Consignes", IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
+    private ConsignesPanel? _consignesPanel;
+    private readonly Dictionary<TabId, TabConsignes> _openConsignes = [];
+    private IReadOnlyList<Core.Consignes.Domain.Consigne> _consignes = [];
+    private bool _readingConsignes;
     private readonly Dictionary<TabId, ConversationTab> _current = [];
     private readonly Dictionary<TabId, string> _drafts = [];
     private readonly Dictionary<TabId, List<Attachment>> _draftImages = [];
@@ -231,6 +242,7 @@ public sealed class MainView : UserControl
             await RefreshTabStatesAsync().ConfigureAwait(true);
             await RefreshPromptCardAsync().ConfigureAwait(true);
         };
+        _consignesTimer.Tick += async (_, _) => await RefreshConsignesAsync().ConfigureAwait(true);
         SizeChanged += (_, e) => ApplyWidth(e.NewSize.Width);
     }
 
@@ -303,6 +315,7 @@ public sealed class MainView : UserControl
     {
         _tabsTimer.Stop();
         _conversationTimer.Stop();
+        _consignesTimer.Stop();
     }
 
     private void ResumePolling()
@@ -316,6 +329,7 @@ public sealed class MainView : UserControl
         _ = RefreshTabsAsync();
         _ = RefreshConversationAsync();
         _ = RefreshTabStatesAsync();
+        StartConsignes();
     }
 
     private void SetActive(bool active)
@@ -353,6 +367,7 @@ public sealed class MainView : UserControl
         _tabsTimer.Start();
         _conversationTimer.Start();
         await RefreshTabsAsync().ConfigureAwait(true);
+        StartConsignes();
     }
 
     private void ShowMessage(string text, bool retry)
@@ -417,14 +432,20 @@ public sealed class MainView : UserControl
         StackPanel titles = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Look.Space1, 0, Look.Space2, 0) };
         titles.Children.Add(_title);
         titles.Children.Add(_subtitle.Paint(TextBlock.ForegroundProperty, Palette.Secondary));
-        Grid header = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), Margin = new Thickness(Look.Space1, Look.Space1, Look.Space1, Look.Space1) };
+        Grid header = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto,Auto"), Margin = new Thickness(Look.Space1, Look.Space1, Look.Space1, Look.Space1) };
         header.Children.Add(_back);
         Grid.SetColumn(titles, 1);
         header.Children.Add(titles);
-        Grid.SetColumn(terminal, 2);
+        ToolTip.SetTip(_consignesButton, "Les consignes de cet onglet, au-dessus des messages");
+        _consignesButton.Padding = new Thickness(12, 6, 12, 6);
+        _consignesButton.Margin = new Thickness(0, 0, 6, 0);
+        _consignesButton.Click += (_, _) => ToggleConsignes();
+        Grid.SetColumn(_consignesButton, 2);
+        header.Children.Add(_consignesButton);
+        Grid.SetColumn(terminal, 3);
         header.Children.Add(terminal);
         Button menu = MenuButton();
-        Grid.SetColumn(menu, 3);
+        Grid.SetColumn(menu, 4);
         header.Children.Add(menu);
         Border bar = new Border { Child = header, BorderThickness = new Thickness(0, 0, 0, 1) }.Paint(Border.BorderBrushProperty, Palette.Stroke);
         if (Look.IsDesktop)
@@ -445,7 +466,7 @@ public sealed class MainView : UserControl
             ToolTip.SetTip(folder, "Ouvre le dossier de l'onglet dans l'Explorateur");
             folder.Click += (_, _) => OpenTabFolder();
             _folderButton = folder;
-            Grid.SetColumn(folder, 3);
+            Grid.SetColumn(folder, 4);
             header.Children.Add(folder);
             bar.BorderThickness = new Thickness(0);
         }
@@ -531,7 +552,12 @@ public sealed class MainView : UserControl
         Panel view = new();
         view.Children.Add(_scroller);
         view.Children.Add(_sticky);
-        _conversationPane.Children.Add(view);
+        _consignesSplitter.Paint(BackgroundProperty, Palette.Stroke);
+        Grid.SetRow(_consignesSplitter, 1);
+        Grid.SetRow(view, 2);
+        _chatArea.Children.Add(_consignesSplitter);
+        _chatArea.Children.Add(view);
+        _conversationPane.Children.Add(_chatArea);
         ShowEmpty("Choisis un onglet.");
     }
 
@@ -570,7 +596,17 @@ public sealed class MainView : UserControl
         flyout.Items.Add(MenuEntry("Réveiller les sessions de ClaudeSessions", true, () => _ = RunWindowCommandAsync(services => services.Commands.WakeAllAsync())));
         if (OperatingSystem.IsWindows())
         {
-            flyout.Items.Add(MenuEntry("Consignes", true, () => Launch(AppPaths.ConsignesExecutable)));
+            flyout.Items.Add(MenuEntry("Consignes", true, () =>
+            {
+                if (_consignesButton.IsVisible)
+                {
+                    OpenConsignes();
+                }
+                else
+                {
+                    Launch(AppPaths.ConsignesExecutable);
+                }
+            }));
         }
         flyout.Items.Add(new Separator());
         flyout.Items.Add(MenuEntry("Vérifier les mises à jour", true, () => _ = UpdateAsync()));
@@ -684,6 +720,147 @@ public sealed class MainView : UserControl
 
     // Started in the installation folder, never in Conversations' own: a process standing in it would keep
     // Conversations from being replaced.
+    // Reads the consignes on their timer, where they can be read: on the computer running ClaudeSessions.
+    private void StartConsignes()
+    {
+        if (_services?.Consignes is null || _consignesTimer.IsEnabled)
+        {
+            return;
+        }
+        _consignesTimer.Start();
+        _ = RefreshConsignesAsync();
+    }
+
+    private async Task RefreshConsignesAsync()
+    {
+        if (_readingConsignes || _services?.Consignes is not ConsigneDesk desk)
+        {
+            return;
+        }
+        _readingConsignes = true;
+        try
+        {
+            _consignes = await desk.ReadAsync().ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // The consignes read last stay until the folder can be read again.
+        }
+        finally
+        {
+            _readingConsignes = false;
+        }
+        PaintConsignes();
+    }
+
+    // The consignes of the selected tab: their count on the button, and the panel when open.
+    private void PaintConsignes()
+    {
+        ConversationTab? tab = _selected is TabId selected && _current.TryGetValue(selected, out ConversationTab? found) ? found : null;
+        if (_services?.Consignes is not ConsigneDesk desk || tab is null)
+        {
+            _consignesButton.IsVisible = false;
+            return;
+        }
+        string id = tab.Id.ToString();
+        Dictionary<string, Core.Consignes.Domain.TabInfo> tabs = new(StringComparer.Ordinal) { [id] = new Core.Consignes.Domain.TabInfo(tab.Title, true) };
+        IReadOnlyList<Core.Consignes.Domain.TabGroup> groups = Core.Consignes.Application.ConsigneBoard.Build([.. _consignes.Where(consigne => consigne.TabId == id)], tabs, desk.State);
+        int unread = ConsignesPanel.UnreadOf(groups);
+        _consignesButton.IsVisible = true;
+        _consignesButton.Content = unread > 0 ? $"Consignes ({unread})" : "Consignes";
+        _consignesButton.FontWeight = unread > 0 ? FontWeight.SemiBold : FontWeight.Normal;
+        if (unread > 0)
+        {
+            _consignesButton.Paint(ForegroundProperty, Palette.Accent);
+        }
+        else
+        {
+            _consignesButton.ClearValue(ForegroundProperty);
+        }
+        _consignesPanel?.Show(groups, tab.Title);
+    }
+
+    private void ToggleConsignes()
+    {
+        if (_consignesPanel is null)
+        {
+            OpenConsignes();
+        }
+        else
+        {
+            CloseConsignes();
+        }
+    }
+
+    // Opens the selected tab's consignes over the upper half of its messages.
+    private void OpenConsignes()
+    {
+        if (_consignesPanel is not null || _selected is not TabId tab || _services?.Consignes is not ConsigneDesk desk)
+        {
+            return;
+        }
+        ShowConversationPane();
+        _openConsignes[tab] = new TabConsignes(new ConsignesPanel(desk, _root, PaintConsignes));
+        ShowTabConsignes();
+        PaintConsignes();
+    }
+
+    // Closes the selected tab's consignes; the other tabs keep theirs.
+    private void CloseConsignes()
+    {
+        if (_selected is TabId tab)
+        {
+            _openConsignes.Remove(tab);
+        }
+        ShowTabConsignes();
+    }
+
+    // The consignes belong to their tab, as its conversation does: shown with it, open or closed as it was left,
+    // the consigne chosen and the height given kept; those of a tab closed in ClaudeSessions are forgotten.
+    private void ShowTabConsignes()
+    {
+        if (_consignesPanel is not null)
+        {
+            if (_openConsignes.Values.FirstOrDefault(open => open.Panel == _consignesPanel) is TabConsignes left)
+            {
+                left.Top = _chatArea.RowDefinitions[0].Height;
+                left.Bottom = _chatArea.RowDefinitions[2].Height;
+            }
+            _chatArea.Children.Remove(_consignesPanel);
+            _consignesPanel = null;
+        }
+        foreach (TabId gone in _openConsignes.Keys.Where(tab => !_current.ContainsKey(tab)).ToList())
+        {
+            _openConsignes.Remove(gone);
+        }
+        bool open = _selected is TabId selected && _openConsignes.ContainsKey(selected);
+        if (open)
+        {
+            TabConsignes shown = _openConsignes[_selected!.Value];
+            _consignesPanel = shown.Panel;
+            _chatArea.Children.Add(_consignesPanel);
+            _chatArea.RowDefinitions[0].Height = shown.Top;
+            _chatArea.RowDefinitions[2].Height = shown.Bottom;
+        }
+        else
+        {
+            _chatArea.RowDefinitions[0].Height = new GridLength(0);
+            _chatArea.RowDefinitions[2].Height = new GridLength(1, GridUnitType.Star);
+        }
+        _chatArea.RowDefinitions[1].Height = open ? GridLength.Auto : new GridLength(0);
+        _consignesSplitter.IsVisible = open;
+    }
+
+    // A tab's open consignes: their panel, and the heights its splitter gave the consignes and the messages.
+    private sealed class TabConsignes(ConsignesPanel panel)
+    {
+        public ConsignesPanel Panel { get; } = panel;
+
+        public GridLength Top { get; set; } = new(1, GridUnitType.Star);
+
+        public GridLength Bottom { get; set; } = new(1, GridUnitType.Star);
+    }
+
     private void Launch(string executable)
     {
         try
@@ -1376,6 +1553,8 @@ public sealed class MainView : UserControl
         ShowConversationPane();
         MarkSeen();
         PaintTabs();
+        ShowTabConsignes();
+        PaintConsignes();
         if (_current.TryGetValue(tabId, out ConversationTab? tab))
         {
             // Never the previous tab's conversation under this one's title: empty, then the end, then the whole.

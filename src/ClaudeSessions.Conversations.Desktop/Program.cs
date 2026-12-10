@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Avalonia;
 using ClaudeSessions.Adapters;
 using ClaudeSessions.Adapters.Bridge;
+using ClaudeSessions.Adapters.Consignes;
 using ClaudeSessions.Adapters.Transcripts;
 using ClaudeSessions.Conversations.Ui;
 
@@ -70,18 +71,21 @@ internal static class Program
     }
 
     // On Windows, next to ClaudeSessions: the images of a message go to the folder the sessions read, as the bridge
-    // saves a phone's, and a tab's folder opens in the Explorer; elsewhere, as in WSL for development, neither.
+    // saves a phone's, a tab's folder opens in the Explorer, and the consignes are those the Consignes app shows.
+    // Elsewhere, as in WSL for development, only the consignes, read from WSL, with a reading state of their own.
     private static ConversationServices OnWindows(ConversationServices services)
     {
         if (!OperatingSystem.IsWindows())
         {
-            return services;
+            string consignes = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "consignes");
+            return services with { Consignes = new ConsigneDesk(new FolderConsigneSource(consignes), new JsonReadingStateStore(Path.Combine(Path.GetTempPath(), "conversations-consignes-state.json"))) };
         }
         AppSettings settings = AppSettingsFile.Load(AppPaths.SettingsFile, WslDefaultDistribution.Read());
         return services with
         {
             Images = new LocalImageDrop(new BridgeImages(settings.WindowsPathOf(settings.SessionImagesFolder), settings.SessionImagesFolder)),
             WindowsPathOf = settings.WindowsPathOf,
+            Consignes = new ConsigneDesk(new FolderConsigneSource(settings.ConsignesDirectory), new JsonReadingStateStore(AppPaths.ConsignesStateFile)),
         };
     }
 

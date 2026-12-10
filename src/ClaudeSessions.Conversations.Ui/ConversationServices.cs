@@ -41,6 +41,9 @@ public sealed record ConversationServices(
     /// <summary>Gets how a WSL path is reached from Windows, to open a tab's folder; null where folders cannot be opened.</summary>
     public System.Func<string, string>? WindowsPathOf { get; init; }
 
+    /// <summary>Gets the consignes the sessions deposit, shown above the messages; null where they cannot be read.</summary>
+    public Adapters.Consignes.ConsigneDesk? Consignes { get; init; }
+
     /// <summary>Gets the system's voice typing, turned on with Space in the empty field; null where there is none.</summary>
     public IVoiceTyping? VoiceTyping { get; init; }
 

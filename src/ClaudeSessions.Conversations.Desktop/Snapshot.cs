@@ -13,8 +13,9 @@ using Avalonia.VisualTree;
 namespace ClaudeSessions.Conversations.Desktop;
 
 /// <summary>
-/// For development: <c>--snapshot &lt;png&gt; [--size &lt;w&gt;x&lt;h&gt;] [--tab &lt;n&gt;] [--dark] [--rewind]</c> sizes the
-/// window, selects the n-th tab, waits for the conversation, opens the rewind dialog if asked, saves the window as
+/// For development: <c>--snapshot &lt;png&gt; [--size &lt;w&gt;x&lt;h&gt;] [--tab &lt;n&gt;] [--dark] [--rewind] [--consignes]</c>
+/// sizes the window, selects the n-th tab, waits for the conversation, opens the rewind dialog or the consignes if
+/// asked, saves the window as
 /// an image and quits, so that a layout can be looked at without a screen, the phone's width and dark look included.
 /// </summary>
 internal static class Snapshot
@@ -32,6 +33,7 @@ internal static class Snapshot
         (double width, double height) = SizeOf(args);
         int tab = ValueAfter(args, "--tab") is string number ? int.Parse(number, CultureInfo.InvariantCulture) : 0;
         bool rewind = args.Contains("--rewind");
+        bool consignes = args.Contains("--consignes");
         if (args.Contains("--dark") && Application.Current is Application application)
         {
             // The phone's look: dark whatever the system's mode.
@@ -66,6 +68,11 @@ internal static class Snapshot
                     field.Text = "/rewind";
                     send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 }
+            }
+            if (ticks == 7 && consignes)
+            {
+                Button? open = window.GetVisualDescendants().OfType<Button>().FirstOrDefault(candidate => candidate.Content is string text && text.StartsWith("Consignes", StringComparison.Ordinal));
+                open?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             }
             if (ticks == 9)
             {

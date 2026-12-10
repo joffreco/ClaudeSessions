@@ -534,6 +534,7 @@ public sealed class MainView : UserControl
         _conversationPane.Children.Add(bottom);
 
         _scroller.Content = _entries;
+        SpanSelection.Attach(_scroller, _entries);
         _scroller.ScrollChanged += (_, e) =>
         {
             // A smaller viewport, when the keyboard opens, keeps the end in sight instead of losing the bottom.
@@ -669,6 +670,11 @@ public sealed class MainView : UserControl
             await PickImagesAsync().ConfigureAwait(true);
             return;
         }
+        if (action.Command == QuickActions.Clear)
+        {
+            await ClearConversationAsync().ConfigureAwait(true);
+            return;
+        }
         // A draft waiting in the field goes with the command, after it, rather than being lost.
         _prompt.Text = QuickActions.Prefill(action.Command, _prompt.Text);
         if (action.Sends)
@@ -678,6 +684,25 @@ public sealed class MainView : UserControl
         }
         _prompt.CaretIndex = _prompt.Text.Length;
         _prompt.Focus();
+    }
+
+    // /clear starts a new conversation in the tab, the old one kept on disk for /resume: asked first, since a
+    // stray press would lose the context, then sent alone, the draft left in the field.
+    private async Task ClearConversationAsync()
+    {
+        if (!await ConfirmDialog.AskAsync(_root, Wording.ClearTitle, Wording.ClearQuestion, Wording.ClearYes).ConfigureAwait(true))
+        {
+            return;
+        }
+        string draft = _prompt.Text ?? "";
+        List<Attachment> images = _images;
+        _prompt.Text = QuickActions.Clear;
+        _images = [];
+        await SendAsync().ConfigureAwait(true);
+        _prompt.Text = draft;
+        _prompt.CaretIndex = draft.Length;
+        _images = images;
+        ShowThumbnails();
     }
 
     private static MenuItem MenuEntry(string header, bool enabled, Action action)

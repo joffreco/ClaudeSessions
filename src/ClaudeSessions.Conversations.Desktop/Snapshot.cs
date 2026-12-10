@@ -5,6 +5,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
@@ -13,10 +14,11 @@ using Avalonia.VisualTree;
 namespace ClaudeSessions.Conversations.Desktop;
 
 /// <summary>
-/// For development: <c>--snapshot &lt;png&gt; [--size &lt;w&gt;x&lt;h&gt;] [--tab &lt;n&gt;] [--dark] [--rewind] [--consignes]</c>
-/// sizes the window, selects the n-th tab, waits for the conversation, opens the rewind dialog or the consignes if
-/// asked, saves the window as
-/// an image and quits, so that a layout can be looked at without a screen, the phone's width and dark look included.
+/// For development: <c>--snapshot &lt;png&gt; [--size &lt;w&gt;x&lt;h&gt;] [--tab &lt;n&gt;] [--dark] [--rewind] [--consignes]
+/// [--drag &lt;x1,y1,x2,y2&gt;]</c> sizes the window, selects the n-th tab, waits for the conversation, opens the rewind
+/// dialog or the consignes, or drags the mouse between two points of the window, if asked, printing what the drag
+/// selected, saves the window as an image and quits, so that a layout can be looked at without a screen, the phone's
+/// width and dark look included.
 /// </summary>
 internal static class Snapshot
 {
@@ -34,6 +36,7 @@ internal static class Snapshot
         int tab = ValueAfter(args, "--tab") is string number ? int.Parse(number, CultureInfo.InvariantCulture) : 0;
         bool rewind = args.Contains("--rewind");
         bool consignes = args.Contains("--consignes");
+        double[]? drag = ValueAfter(args, "--drag")?.Split(',').Select(value => double.Parse(value, CultureInfo.InvariantCulture)).ToArray();
         if (args.Contains("--dark") && Application.Current is Application application)
         {
             // The phone's look: dark whatever the system's mode.
@@ -74,6 +77,10 @@ internal static class Snapshot
                 Button? open = window.GetVisualDescendants().OfType<Button>().FirstOrDefault(candidate => candidate.Content is string text && text.StartsWith("Consignes", StringComparison.Ordinal));
                 open?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             }
+            if (ticks == 8 && drag is { Length: 4 })
+            {
+                Drag(window, new Point(drag[0], drag[1]), new Point(drag[2], drag[3]));
+            }
             if (ticks == 9)
             {
                 timer.Stop();
@@ -86,6 +93,35 @@ internal static class Snapshot
         };
         timer.Start();
     }
+
+    // A left-button drag, as the mouse makes it: a press, moves by small steps, a release; then what each text took.
+    private static void Drag(Window window, Point from, Point to)
+    {
+        Pointer pointer = new(Pointer.GetNextFreeId(), PointerType.Mouse, true);
+        PointerPointProperties pressed = new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed);
+        PointerPointProperties moving = new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other);
+        PointerPointProperties released = new(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased);
+        ulong time = 1;
+        Interactive? Target(Point at) => (pointer.Captured ?? window.InputHitTest(at)) as Interactive;
+        Target(from)?.RaiseEvent(new PointerPressedEventArgs(window, pointer, window, from, time++, pressed, KeyModifiers.None));
+        const int Steps = 20;
+        for (int step = 1; step <= Steps; step++)
+        {
+            Point at = from + ((to - from) * step / Steps);
+            Target(at)?.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, window, pointer, window, at, time++, moving, KeyModifiers.None));
+        }
+        // The button held a moment at the end, as a hand does, so that a drag past the view scrolls it.
+        DispatcherTimer.RunOnce(() =>
+        {
+            Target(to)?.RaiseEvent(new PointerReleasedEventArgs(window, pointer, window, to, time, released, KeyModifiers.None, MouseButton.Left));
+            foreach (SelectableTextBlock block in window.GetVisualDescendants().OfType<SelectableTextBlock>().Where(block => block.SelectedText.Length > 0))
+            {
+                Console.WriteLine($"[drag] {block.SelectionStart}-{block.SelectionEnd}: {block.SelectedText.Replace('\n', ' ')}");
+            }
+        }, HoldAtEnd);
+    }
+
+    private static readonly TimeSpan HoldAtEnd = TimeSpan.FromMilliseconds(600);
 
     private static (double Width, double Height) SizeOf(string[] args)
     {

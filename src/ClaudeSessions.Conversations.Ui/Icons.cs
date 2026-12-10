@@ -48,6 +48,9 @@ internal static class Icons
     /// <summary>Two arrows meeting on a line, for a compaction; drawn here.</summary>
     public const string Compact = "M11.25 2V7.19L9.03 4.97L7.97 6.03L12 10.06L16.03 6.03L14.97 4.97L12.75 7.19V2Z M3 11.25H21V12.75H3Z M12 13.94L7.97 17.97L9.03 19.03L11.25 16.81V22H12.75V16.81L14.97 19.03L16.03 17.97Z";
 
+    /// <summary>A bin, for clearing the conversation; drawn here.</summary>
+    public const string Clear = "M9 2.5H15V4H20V5.5H4V4H9Z M5.5 7H18.5L17.4 20.2A2 2 0 0 1 15.4 22H8.6A2 2 0 0 1 6.6 20.2Z M7.1 8.5L8.1 20.1A0.5 0.5 0 0 0 8.6 20.5H15.4A0.5 0.5 0 0 0 15.9 20.1L16.9 8.5Z M9.25 10.5H10.75V18.5H9.25Z M13.25 10.5H14.75V18.5H13.25Z";
+
     /// <summary>An arrow turning back, for going back in the conversation; drawn here.</summary>
     public const string Undo = "M9.53 3.47L10.59 4.53L7.81 7.31H14.5A6.5 6.5 0 0 1 14.5 20.31H8V18.81H14.5A5 5 0 0 0 14.5 8.81H7.81L10.59 11.59L9.53 12.65L4.94 8.06Z";
 

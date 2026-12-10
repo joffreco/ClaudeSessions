@@ -319,6 +319,15 @@ internal static class Wording
     /// <summary>What the empty field shows when Claude Code suggests nothing.</summary>
     public const string WriteToSession = "Écrire à la session";
 
+    /// <summary>The title of the question asked before /clear.</summary>
+    public const string ClearTitle = "Effacer la conversation ?";
+
+    /// <summary>What /clear does, asked before it is sent.</summary>
+    public const string ClearQuestion = "La session repart d'une conversation vide : Claude oublie tout ce qui précède. L'ancienne conversation reste sur le disque et se reprend avec /resume. Ton brouillon reste dans le champ.";
+
+    /// <summary>The yes of the question asked before /clear.</summary>
+    public const string ClearYes = "Effacer";
+
     /// <summary>The button that puts in the field the prompt Claude Code suggests, as Tab does.</summary>
     public const string TakeSuggestion = "Prendre la suggestion";
 

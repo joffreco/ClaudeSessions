@@ -12,9 +12,10 @@ using Avalonia.Threading;
 namespace ClaudeSessions.Conversations.Ui;
 
 /// <summary>
-/// Copying from the conversation without selecting by hand, which a long text makes hard: a mouse cannot drag past
-/// the bottom of the view, and a finger hardly selects at all. A « Copier » button takes a whole block, and a right
-/// click or a long press on any text offers the selection, then the whole block or message, always in full.
+/// Copying from the conversation without selecting by hand, which a long text makes hard, a finger above all, which
+/// hardly selects at all. A « Copier » button takes a whole block, and a right click or a long press on any text
+/// offers the selection, across several texts when the mouse dragged one (<see cref="SpanSelection"/>), then the
+/// whole block or message, always in full.
 /// </summary>
 internal static class Copying
 {
@@ -88,7 +89,8 @@ internal static class Copying
         void Fill()
         {
             menu.Items.Clear();
-            string selected = block?.SelectedText ?? "";
+            // A selection dragged across several texts copies whole, from whichever of them the menu opens on.
+            string selected = block is null ? "" : SpanSelection.Of(block)?.Text() ?? block.SelectedText ?? "";
             if (selected.Length > 0)
             {
                 menu.Items.Add(Entry("Copier la sélection", Anchor, () => selected));

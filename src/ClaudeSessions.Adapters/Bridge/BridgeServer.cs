@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
+using System.Net.Http;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -11,6 +12,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using ClaudeSessions.Adapters.Files;
+using ClaudeSessions.Adapters.ModelChat;
 using ClaudeSessions.Adapters.Transcripts;
 using ClaudeSessions.Core.Transcripts.Interfaces;
 
@@ -21,7 +23,8 @@ namespace ClaudeSessions.Adapters.Bridge;
 /// where each connection is TLS with a certificate required on both sides, both signed by the user's own
 /// authority (<see cref="BridgeCertificates"/>). Over it, a device reads, never writes, the files listed by
 /// <see cref="BridgeRoots"/>, sends the commands of <see cref="SessionCommandProtocol"/> and saves the images of
-/// its messages in <see cref="BridgeImages"/>, under names the bridge chooses; everything else is refused. The requests of a connection may overlap: each answer repeats its request's identifier.
+/// its messages in <see cref="BridgeImages"/>, under names the bridge chooses, and relays the three calls of the
+/// model chat (<see cref="IModelChat"/>) when one is given; everything else is refused. The requests of a connection may overlap: each answer repeats its request's identifier.
 /// </summary>
 public sealed class BridgeServer : IDisposable
 {
@@ -37,6 +40,12 @@ public sealed class BridgeServer : IDisposable
     /// <summary>Largest image a device may save.</summary>
     public const int MaxImageBytes = 20 * 1024 * 1024;
 
+    /// <summary>The error of a model chat call the API refused, followed by its HTTP status, such as <c>model-409</c> while the model answers.</summary>
+    public const string ModelErrorPrefix = "model-";
+
+    /// <summary>The error of a model chat call when the API cannot be reached or does not answer in time.</summary>
+    public const string ModelUnreachable = "model-unreachable";
+
     private const int MaxRequestsInFlight = 16;
 
     // The images Claude Code reads, and that ImagePrompt.SameMessage recognizes as image paths in a message.
@@ -51,6 +60,7 @@ public sealed class BridgeServer : IDisposable
     private readonly ISessionCommands _commands;
     private readonly IFileAccess _files;
     private readonly BridgeImages? _images;
+    private readonly IModelChat? _modelChat;
     private readonly ConcurrentDictionary<IPAddress, Failures> _failures = new();
     private readonly CancellationTokenSource _stop = new();
     private readonly SemaphoreSlim _connections = new(MaxConnections, MaxConnections);
@@ -62,13 +72,15 @@ public sealed class BridgeServer : IDisposable
     /// <param name="commands">What carries the commands out.</param>
     /// <param name="files">Where the files are read; the files of this computer by default.</param>
     /// <param name="images">Where the images sent with a message are saved; none are taken without it.</param>
-    public BridgeServer(BridgeCertificates certificates, BridgeRoots roots, ISessionCommands commands, IFileAccess? files = null, BridgeImages? images = null)
+    /// <param name="modelChat">The model chat the device may use; its calls are refused without it.</param>
+    public BridgeServer(BridgeCertificates certificates, BridgeRoots roots, ISessionCommands commands, IFileAccess? files = null, BridgeImages? images = null, IModelChat? modelChat = null)
     {
         _certificates = certificates;
         _roots = roots;
         _commands = commands;
         _files = files ?? LocalFileAccess.Instance;
         _images = images;
+        _modelChat = modelChat;
     }
 
     /// <summary>Gets the port listened on, once started.</summary>
@@ -253,6 +265,13 @@ public sealed class BridgeServer : IDisposable
                 case BridgeOperations.Image when _images is BridgeImages images && request.Data is { Length: > 0 and <= MaxImageBytes } data
                     && request.Name?.TrimStart('.').ToLowerInvariant() is string extension && ImageExtensions.Contains(extension):
                     return new BridgeResponse(request.Id) { Path = new LocalImageDrop(images).Save(data, extension) };
+                case BridgeOperations.ModelRead when _modelChat is IModelChat chat:
+                    return new BridgeResponse(request.Id) { Answer = await chat.ReadAsync(request.After, request.Wait, _stop.Token).ConfigureAwait(false) };
+                case BridgeOperations.ModelSend when _modelChat is IModelChat chat && !string.IsNullOrWhiteSpace(request.Text):
+                    return new BridgeResponse(request.Id) { Answer = await chat.SendAsync(request.Text, _stop.Token).ConfigureAwait(false) };
+                case BridgeOperations.ModelClear when _modelChat is IModelChat chat:
+                    await chat.ClearAsync(_stop.Token).ConfigureAwait(false);
+                    return new BridgeResponse(request.Id);
                 default:
                     return refused;
             }
@@ -260,6 +279,14 @@ public sealed class BridgeServer : IDisposable
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             return new BridgeResponse(request.Id) { Error = exception.GetType().Name };
+        }
+        catch (HttpRequestException exception)
+        {
+            return new BridgeResponse(request.Id) { Error = exception.StatusCode is HttpStatusCode status ? ModelErrorPrefix + (int)status : ModelUnreachable };
+        }
+        catch (OperationCanceledException) when (!_stop.IsCancellationRequested)
+        {
+            return new BridgeResponse(request.Id) { Error = ModelUnreachable };
         }
     }
 

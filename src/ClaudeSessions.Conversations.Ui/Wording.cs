@@ -337,6 +337,27 @@ internal static class Wording
     /// <summary>Says that a subagent's conversation cannot be read.</summary>
     public const string AgentUnreadable = "La conversation de cet agent ne peut pas être lue pour l'instant.";
 
+    /// <summary>The menu entry and the title of the free chat with the local model.</summary>
+    public const string ModelChat = "Discuter avec le modèle";
+
+    /// <summary>Shown in the model chat while it holds no message.</summary>
+    public const string ModelChatEmpty = "Discute librement avec le modèle local de joff-quizz : pose une question ou demande une tâche. C'est la même conversation que la section « Discussion » de Quizz.";
+
+    /// <summary>Shown while the model writes its answer.</summary>
+    public const string ModelThinking = "Le modèle réfléchit…";
+
+    /// <summary>Shown when the joff-quizz API cannot be reached; the panel tries again by itself.</summary>
+    public const string ModelUnreachable = "Le modèle est injoignable pour l'instant : l'API de joff-quizz ne répond pas. Nouvel essai dans quelques secondes.";
+
+    /// <summary>Shown when a message or a clearing is refused because the model is still answering.</summary>
+    public const string ModelStillAnswering = "Le modèle répond encore ; attends sa réponse.";
+
+    /// <summary>Shown when a message could not be sent.</summary>
+    public const string ModelNotSent = "Le message n'a pas pu être envoyé ; il est resté dans le champ.";
+
+    /// <summary>The question asked before the model chat is cleared.</summary>
+    public const string ModelClearQuestion = "Toute la conversation avec le modèle sera effacée, ici comme dans Quizz.";
+
     /// <summary>A subagent's row, as the CLI lists it, such as « general-purpose  Answer review A  27 s · ↓ 74,2 k jetons ».</summary>
     /// <param name="run">The agent.</param>
     /// <returns>The row's text.</returns>

@@ -33,6 +33,9 @@ public sealed record AppSettings
     /// <summary>TCP port of the bridge through which another device follows and drives the sessions; 0 leaves the bridge off.</summary>
     public int BridgePort { get; init; }
 
+    /// <summary>Address of the joff-quizz model chat the bridge relays to the devices; empty leaves the relay off.</summary>
+    public string ModelChatAddress { get; init; } = "http://127.0.0.1:8080/v1/chats/libre";
+
     /// <summary>Folder where the sessions deposit their consignes, as Windows sees it.</summary>
     public string ConsignesDirectory => WindowsPathOf(WslHome.TrimEnd('/') + "/.claude/consignes");
 

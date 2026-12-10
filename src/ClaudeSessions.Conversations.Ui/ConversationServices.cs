@@ -47,6 +47,9 @@ public sealed record ConversationServices(
     /// <summary>Gets the system's voice typing, turned on with Space in the empty field; null where there is none.</summary>
     public IVoiceTyping? VoiceTyping { get; init; }
 
+    /// <summary>Gets the free chat with the local model of joff-quizz; null where it cannot be reached.</summary>
+    public Adapters.ModelChat.IModelChat? ModelChat { get; init; }
+
     /// <summary>Reads the files of this computer.</summary>
     /// <param name="roots">Where the files are.</param>
     /// <param name="commands">The channel to ClaudeSessions, usually its named pipe.</param>
@@ -67,7 +70,7 @@ public sealed record ConversationServices(
     public static ConversationServices Remote(BridgeConnection connection, BridgeRoots roots, string? snapshotFolder = null)
     {
         TranscriptSnapshots? snapshots = snapshotFolder is null ? null : new TranscriptSnapshots(snapshotFolder);
-        return Of(roots, new RemoteFileAccess(connection), new RemoteSessionCommands(connection), snapshots) with { Images = new RemoteImageDrop(connection) };
+        return Of(roots, new RemoteFileAccess(connection), new RemoteSessionCommands(connection), snapshots) with { Images = new RemoteImageDrop(connection), ModelChat = new RemoteModelChat(connection) };
     }
 
     private static ConversationServices Of(BridgeRoots roots, IFileAccess files, ISessionCommands commands, TranscriptSnapshots? snapshots = null)

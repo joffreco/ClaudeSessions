@@ -6,6 +6,7 @@ using Avalonia;
 using ClaudeSessions.Adapters;
 using ClaudeSessions.Adapters.Bridge;
 using ClaudeSessions.Adapters.Consignes;
+using ClaudeSessions.Adapters.ModelChat;
 using ClaudeSessions.Adapters.Transcripts;
 using ClaudeSessions.Conversations.Ui;
 
@@ -86,6 +87,7 @@ internal static class Program
             Images = new LocalImageDrop(new BridgeImages(settings.WindowsPathOf(settings.SessionImagesFolder), settings.SessionImagesFolder)),
             WindowsPathOf = settings.WindowsPathOf,
             Consignes = new ConsigneDesk(new FolderConsigneSource(settings.ConsignesDirectory), new JsonReadingStateStore(AppPaths.ConsignesStateFile)),
+            ModelChat = Uri.TryCreate(settings.ModelChatAddress, UriKind.Absolute, out Uri? modelChat) ? new HttpModelChat(modelChat) : null,
         };
     }
 

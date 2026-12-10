@@ -589,6 +589,7 @@ public sealed class MainView : UserControl
             _prompt.Focus();
         }));
         flyout.Items.Add(MenuEntry("Aller à un onglet…", true, ShowTabList));
+        flyout.Items.Add(MenuEntry(Wording.ModelChat, _services?.ModelChat is not null, OpenModelChat));
         flyout.Items.Add(new Separator());
         if (OperatingSystem.IsWindows())
         {
@@ -1677,6 +1678,19 @@ public sealed class MainView : UserControl
         }
         SessionId session = tab.Session;
         AgentPanelHandle handle = AgentPanel.Show(_root, Wording.AgentHeader(tab.Title, _agentTracker.MetaOf(agentId), agentId), () => services.Transcripts.ReadAgentAsync(session, agentId));
+        _agentPanel = handle;
+        _ = handle.Closed.ContinueWith(_ => Dispatcher.UIThread.Post(() => _agentPanel = null), TaskScheduler.Default);
+    }
+
+    // Shows the free chat with the local model over the view, in the same place as a subagent's conversation, so that
+    // Back and the ← button close it the same way.
+    private void OpenModelChat()
+    {
+        if (_agentPanel is not null || _services?.ModelChat is not Adapters.ModelChat.IModelChat chat)
+        {
+            return;
+        }
+        AgentPanelHandle handle = ModelPanel.Show(_root, chat);
         _agentPanel = handle;
         _ = handle.Closed.ContinueWith(_ => Dispatcher.UIThread.Post(() => _agentPanel = null), TaskScheduler.Default);
     }

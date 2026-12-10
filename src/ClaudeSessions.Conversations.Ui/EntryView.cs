@@ -63,7 +63,7 @@ internal static class EntryView
             CornerRadius = new CornerRadius(16),
             Padding = new Thickness(16, 10, 16, 10),
             Margin = new Thickness(48, 16, 0, 10),
-        }.Paint(Border.BackgroundProperty, Palette.Bubble);
+        }.Paint(Border.BackgroundProperty, Palette.UserBubble);
     }
 
     /// <summary>A message waiting in Claude Code's queue: a grey bubble, with a word under it saying it waits.</summary>
@@ -284,13 +284,13 @@ internal static class EntryView
             foreach (ToolCall call in calls)
             {
                 StackPanel details = Call(call);
-                list.Children.Add(Fold(Icons.Tool, Wording.CallLine(call), StateOf([call]), details, code: true));
+                list.Children.Add(Fold(Icons.Tool, Wording.CallLine(call), StateOf([call]), details, code: true, lead: call.Name));
                 list.Children.Add(details);
             }
             body = list;
         }
         StackPanel group = new() { Margin = new Thickness(0, 2, 0, 6) };
-        group.Children.Add(Fold(Icons.Tool, Wording.CallsHeader(calls), StateOf(calls), body, code: calls.Count == 1));
+        group.Children.Add(Fold(Icons.Tool, Wording.CallsHeader(calls), StateOf(calls), body, code: calls.Count == 1, lead: calls.Count == 1 ? calls[0].Name : null));
         group.Children.Add(body);
         panel.Children.Add(group);
         calls.Clear();
@@ -323,7 +323,7 @@ internal static class EntryView
         return block;
     }
 
-    private static Button Fold(string icon, string text, Control? state, Control details, bool code = false, Control? tag = null)
+    private static Button Fold(string icon, string text, Control? state, Control details, bool code = false, Control? tag = null, string? lead = null)
     {
         details.IsVisible = false;
         details.Margin = new Thickness(Look.Space4 + Look.Space2, 0, 0, Look.Space2);
@@ -342,6 +342,11 @@ internal static class EntryView
         {
             label.FontFamily = Palette.CodeFont;
             label.FontSize = Look.CaptionSize;
+        }
+        if (lead is not null && ToolColors.KeyOf(lead) is string leadColor && text.StartsWith(lead, StringComparison.Ordinal))
+        {
+            label.Text = null;
+            label.Inlines = [Colored(label, lead, leadColor), new Run(text[lead.Length..])];
         }
         Grid.SetColumn(label, 2);
         line.Children.Add(label);

@@ -302,7 +302,7 @@ internal static class MarkdownView
         text.FontSize = heading.Level switch { 1 => 19, 2 => 17, _ => 16 };
         text.FontWeight = FontWeight.SemiBold;
         text.Margin = new Thickness(0, 14, 0, 6);
-        return text;
+        return text.Paint(TextBlock.ForegroundProperty, Palette.Heading);
     }
 
     private static SelectableTextBlock TextOf(IReadOnlyList<MarkdownInline> inlines)
@@ -310,12 +310,13 @@ internal static class MarkdownView
         SelectableTextBlock text = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8), Inlines = [] };
         foreach (MarkdownInline inline in inlines)
         {
-            text.Inlines.Add(InlineOf(inline));
+            text.Inlines.Add(InlineOf(text, inline));
         }
         return text;
     }
 
-    private static Inline InlineOf(MarkdownInline inline)
+    // Bold in the color that sets lead-ins apart, code in its own color over a faint background, links in the accent.
+    private static Inline InlineOf(Control host, MarkdownInline inline)
     {
         if (inline.Style.HasFlag(InlineStyle.LineBreak))
         {
@@ -325,6 +326,7 @@ internal static class MarkdownView
         if (inline.Style.HasFlag(InlineStyle.Bold))
         {
             run.FontWeight = FontWeight.SemiBold;
+            Tint(run, host, TextElement.ForegroundProperty, Palette.Strong);
         }
         if (inline.Style.HasFlag(InlineStyle.Italic))
         {
@@ -334,12 +336,20 @@ internal static class MarkdownView
         {
             run.FontFamily = Palette.CodeFont;
             run.FontSize = Palette.CodeSize;
+            Tint(run, host, TextElement.ForegroundProperty, Palette.InlineCode);
+            Tint(run, host, TextElement.BackgroundProperty, Palette.InlineCodeBackground);
         }
         if (inline.Style.HasFlag(InlineStyle.Link))
         {
             run.TextDecorations = TextDecorations.Underline;
+            Tint(run, host, TextElement.ForegroundProperty, Palette.Accent);
         }
         return run;
+    }
+
+    private static void Tint(Run run, Control host, AvaloniaProperty property, string key)
+    {
+        run.Bind(property, host.GetResourceObservable(key));
     }
 
     // Columns share the width in proportion to their longest text, within bounds, so that a column of numbers

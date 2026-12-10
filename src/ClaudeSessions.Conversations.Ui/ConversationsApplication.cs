@@ -19,6 +19,9 @@ public sealed class ConversationsApplication : Application
     /// <summary>Gets or sets how the platform opens the services; set before the application starts.</summary>
     public static Func<Task<ConversationServices>>? Connect { get; set; }
 
+    /// <summary>Gets or sets the icon of the window on a computer; set by its entry point, none elsewhere.</summary>
+    public static WindowIcon? WindowIcon { get; set; }
+
     /// <inheritdoc />
     public override void Initialize()
     {
@@ -40,6 +43,7 @@ public sealed class ConversationsApplication : Application
                 desktop.MainWindow = new Window
                 {
                     Title = "Conversations",
+                    Icon = WindowIcon,
                     Width = 1100,
                     Height = 820,
                     MinWidth = 640,

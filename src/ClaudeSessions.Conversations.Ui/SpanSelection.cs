@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
@@ -107,6 +108,11 @@ internal sealed class SpanSelection
         {
             return;
         }
+        if (IsOnControl(e.Source))
+        {
+            // A press on a button or a scroll bar stays theirs: capturing it would take their release, and their click.
+            return;
+        }
         Clear();
         _blocks = [.. _messages.GetLogicalDescendants().OfType<SelectableTextBlock>().Where(block => block.IsEffectivelyVisible)];
         if (e.ClickCount > 1 || _blocks.Count == 0)
@@ -121,6 +127,14 @@ internal sealed class SpanSelection
             // A press beside the texts: the drag is the view's, which no text captures.
             e.Pointer.Capture(_scroller);
         }
+    }
+
+    private static bool IsOnControl(object? source)
+    {
+        return source is Visual visual
+            && (visual.FindAncestorOfType<Button>(includeSelf: true) is not null
+                || visual.FindAncestorOfType<ScrollBar>(includeSelf: true) is not null
+                || visual.FindAncestorOfType<TextBox>(includeSelf: true) is not null);
     }
 
     private void OnMoved(object? sender, PointerEventArgs e)

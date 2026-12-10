@@ -57,6 +57,7 @@ public sealed class MainView : UserControl
     // On a computer, the whole view scaled by the zoom, as the WPF app zoomed its window.
     private readonly LayoutTransformControl _zoomHost = new();
     private double _zoom = ConversationLayout.Default.Zoom;
+    private double? _pinchStart;
     private double _listWidth = ConversationLayout.Default.ListWidth;
     // The windows whose tabs the list hides, and each window's header, painted with its hidden tabs' colors.
     private readonly HashSet<WindowId> _foldedWindows = [];
@@ -110,6 +111,7 @@ public sealed class MainView : UserControl
     private bool _readingConsignes;
     private readonly Dictionary<TabId, ConversationTab> _current = [];
     private readonly Dictionary<TabId, string> _drafts = [];
+    private readonly Dictionary<TabId, ScrollMark> _scrollMarks = [];
     private readonly Dictionary<TabId, List<Attachment>> _draftImages = [];
     private readonly Button _quick = Icons.Button(Icons.Sparkle, "Mes fonctions : continuer, regard neuf, compacter, revenir en arrière, joindre des images");
     private readonly WrapPanel _thumbnails = new() { Margin = new Thickness(0, 0, 0, 6), IsVisible = false };
@@ -221,7 +223,12 @@ public sealed class MainView : UserControl
         }
         else
         {
-            Content = new InputPaneAwareDecorator { Child = _root, Behavior = InputPaneAwareBehavior.Resize };
+            // Two fingers that spread or pinch zoom the whole view, as Ctrl and the wheel do on a computer.
+            _zoomHost.Child = _root;
+            Content = new InputPaneAwareDecorator { Child = _zoomHost, Behavior = InputPaneAwareBehavior.Resize };
+            GestureRecognizers.Add(new PinchGestureRecognizer());
+            AddHandler(PinchEvent, OnPinch);
+            AddHandler(PinchEndedEvent, OnPinchEnded);
         }
         BuildList();
         BuildConversation();
@@ -1040,6 +1047,26 @@ public sealed class MainView : UserControl
         }
     }
 
+    private void OnPinch(object? sender, PinchEventArgs e)
+    {
+        _pinchStart ??= _zoom;
+        double zoom = ViewZoom.Pinched(_pinchStart.Value, e.Scale);
+        if (zoom != _zoom)
+        {
+            ApplyZoom(zoom);
+        }
+        e.Handled = true;
+    }
+
+    private void OnPinchEnded(object? sender, PinchEndedEventArgs e)
+    {
+        if (_pinchStart is double start && start != _zoom)
+        {
+            SavePreferences();
+        }
+        _pinchStart = null;
+    }
+
     private void ApplyZoom(double zoom)
     {
         _zoom = zoom;
@@ -1553,6 +1580,7 @@ public sealed class MainView : UserControl
         {
             _drafts[previous] = _prompt.Text ?? "";
             _draftImages[previous] = _images;
+            KeepScroll(previous);
         }
         _selected = tabId;
         // A conversation shown is one about to be written to: its session starts at once if it sleeps.
@@ -1563,6 +1591,12 @@ public sealed class MainView : UserControl
         _prompt.Text = _drafts.GetValueOrDefault(tabId, "");
         _images = _draftImages.GetValueOrDefault(tabId) ?? [];
         ShowThumbnails();
+        // On a computer the field takes the keyboard, its caret after the draft; on a phone it would open the keyboard.
+        if (!OperatingSystem.IsAndroid())
+        {
+            _prompt.Focus();
+            _prompt.CaretIndex = _prompt.Text.Length;
+        }
         _status.Text = "";
         _shownSession = null;
         _activity.IsVisible = false;
@@ -1848,7 +1882,11 @@ public sealed class MainView : UserControl
         if (joins && !reset)
         {
             OfferRewinds();
-            Dispatcher.UIThread.Post(FillView, DispatcherPriority.Background);
+            Dispatcher.UIThread.Post(() =>
+            {
+                FillView();
+                RestoreScroll();
+            }, DispatcherPriority.Background);
         }
         ScheduleBackfill();
         if (!changed && !reset)
@@ -1944,9 +1982,81 @@ public sealed class MainView : UserControl
     {
         _scroller.UpdateLayout();
         FillView();
-        _scroller.ScrollToEnd();
+        if (!RestoreScroll())
+        {
+            _scroller.ScrollToEnd();
+        }
         _scroller.UpdateLayout();
         _scroller.Opacity = 1;
+    }
+
+    // A conversation left scrolled up keeps its place: the entry at the top of the view and how far into it.
+    // One left at the end forgets it, and comes back at the end.
+    private void KeepScroll(TabId tab)
+    {
+        _scrollMarks.Remove(tab);
+        if (_shownSession is null || _stickToBottom || _entries.TranslatePoint(default, _scroller) is not Point origin)
+        {
+            return;
+        }
+        for (int index = 0; index < _drawn.Count; index++)
+        {
+            Rect bounds = _drawn[index].Control.Bounds;
+            if (origin.Y + bounds.Bottom > 0)
+            {
+                _scrollMarks[tab] = new ScrollMark(_drawn[index].Signature, _shownList.Count - 1 - (_firstShown + index), -(origin.Y + bounds.Top));
+                return;
+            }
+        }
+    }
+
+    // Scrolls back to where the conversation shown was left, drawing older entries down to it. False when it has no
+    // place kept or the entry is not drawn yet; a place found in the whole conversation is then forgotten, the end
+    // of it read apart keeping it for the whole one.
+    private bool RestoreScroll()
+    {
+        if (_selected is not TabId tab || !_scrollMarks.TryGetValue(tab, out ScrollMark? mark))
+        {
+            return false;
+        }
+        int target = MarkedEntry(mark);
+        while (target >= 0 && _firstShown > target && CanDrawOlder)
+        {
+            DrawOlder();
+        }
+        if (target < _firstShown || target - _firstShown >= _drawn.Count)
+        {
+            return false;
+        }
+        if (!_shownPartial)
+        {
+            _scrollMarks.Remove(tab);
+        }
+        _scroller.UpdateLayout();
+        Control entry = _drawn[target - _firstShown].Control;
+        if (entry.TranslatePoint(default, _scroller) is not Point at)
+        {
+            return false;
+        }
+        _stickToBottom = false;
+        _scroller.Offset = new Vector(_scroller.Offset.X, Math.Max(0, _scroller.Offset.Y + at.Y + mark.Offset));
+        return true;
+    }
+
+    // The entry a place was kept at: the one with its signature nearest to the same distance from the end, or -1.
+    private int MarkedEntry(ScrollMark mark)
+    {
+        int expected = _shownList.Count - 1 - mark.FromEnd;
+        int found = -1;
+        for (int position = _shownList.Count - 1; position >= _floor; position--)
+        {
+            if (Wording.Signature(_shownList[position], Wording.IsFinal(_shownList, position)) == mark.Signature
+                && (found < 0 || Math.Abs(position - expected) < Math.Abs(found - expected)))
+            {
+                found = position;
+            }
+        }
+        return found;
     }
 
     // Draws older entries until the view holds two screens, so that the first scroll up finds some.

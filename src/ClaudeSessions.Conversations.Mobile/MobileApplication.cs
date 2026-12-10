@@ -5,6 +5,7 @@ using Android.App;
 using Android.Runtime;
 using Avalonia;
 using Avalonia.Android;
+using ClaudeSessions.Adapters;
 using ClaudeSessions.Adapters.Bridge;
 using ClaudeSessions.Conversations.Ui;
 
@@ -28,7 +29,9 @@ public sealed class MobileApplication : AvaloniaAndroidApplication<Conversations
         string folder = GetExternalFilesDir(null)?.AbsolutePath ?? FilesDir!.AbsolutePath;
         string accountFile = Path.Combine(FilesDir!.AbsolutePath, "firebase-refresh-token");
         string snapshots = Path.Combine(CacheDir!.AbsolutePath, "transcripts");
-        ConversationsApplication.Connect = () => BridgeSetup.ConnectAsync(folder, accountFile, snapshots, SignInAsync);
+        string preferences = Path.Combine(FilesDir!.AbsolutePath, "conversations.json");
+        // The zoom pinched on the thread is kept between starts.
+        ConversationsApplication.Connect = async () => (await BridgeSetup.ConnectAsync(folder, accountFile, snapshots, SignInAsync).ConfigureAwait(false)) with { Layout = new ConversationLayoutFile(preferences) };
         return base.CustomizeAppBuilder(builder);
     }
 

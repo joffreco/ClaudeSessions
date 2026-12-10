@@ -43,4 +43,38 @@ public sealed class ViewZoomTests
 
         Assert.Equal(expected, next);
     }
+
+    /// <summary>Fingers spreading or pinching scale the zoom they started from, to the nearest tenth.</summary>
+    [Theory]
+    [InlineData(1.0, 1.5, 1.5)]
+    [InlineData(1.2, 0.5, 0.6)]
+    [InlineData(1.0, 1.06, 1.1)]
+    public void A_pinch_scales_the_zoom_it_started_from(double start, double scale, double expected)
+    {
+        double zoom = ViewZoom.Pinched(start, scale);
+
+        Assert.Equal(expected, zoom);
+    }
+
+    /// <summary>A pinch that moves less than half a step leaves the zoom where it was, so the view is not laid out again.</summary>
+    [Theory]
+    [InlineData(1.0, 1.04)]
+    [InlineData(1.0, 1.0)]
+    public void A_small_pinch_keeps_the_zoom(double start, double scale)
+    {
+        double zoom = ViewZoom.Pinched(start, scale);
+
+        Assert.Equal(start, zoom);
+    }
+
+    /// <summary>A pinch past either bound stops at it.</summary>
+    [Theory]
+    [InlineData(1.0, 10.0, 3.0)]
+    [InlineData(1.0, 0.1, 0.5)]
+    public void A_pinch_stays_within_the_bounds(double start, double scale, double expected)
+    {
+        double zoom = ViewZoom.Pinched(start, scale);
+
+        Assert.Equal(expected, zoom);
+    }
 }

@@ -29,6 +29,15 @@ internal static class Palette
     public const string Critical = "ConversationsCritical";
     public const string Finished = "ConversationsFinished";
     public const string Approval = "ConversationsApproval";
+    public const string Strong = "ConversationsStrong";
+    public const string Heading = "ConversationsHeading";
+    public const string InlineCode = "ConversationsInlineCode";
+    public const string InlineCodeBackground = "ConversationsInlineCodeBackground";
+    public const string UserBubble = "ConversationsUserBubble";
+    public const string ToolCommand = "ConversationsToolCommand";
+    public const string ToolEdit = "ConversationsToolEdit";
+    public const string ToolRead = "ConversationsToolRead";
+    public const string ToolAgent = "ConversationsToolAgent";
 
     /// <summary>Font of code.</summary>
     public static readonly FontFamily CodeFont = new("Cascadia Mono, Consolas, Menlo, monospace");
@@ -57,6 +66,15 @@ internal static class Palette
         [Critical] = 0xFFF85149,
         [Finished] = 0x333FB950,
         [Approval] = 0x66F7931E,
+        [Strong] = 0xFF79B8FF,
+        [Heading] = 0xFF58A6FF,
+        [InlineCode] = 0xFFE3A86B,
+        [InlineCodeBackground] = 0xFF1E1E1E,
+        [UserBubble] = 0xFF1A2433,
+        [ToolCommand] = 0xFFC297FF,
+        [ToolEdit] = 0xFFE3A86B,
+        [ToolRead] = 0xFF56D4DD,
+        [ToolAgent] = 0xFF3FB950,
     };
 
     private static readonly Dictionary<string, uint> Light = new()
@@ -75,6 +93,15 @@ internal static class Palette
         [Critical] = 0xFFCF222E,
         [Finished] = 0x331A7F37,
         [Approval] = 0x66F7931E,
+        [Strong] = 0xFF0550AE,
+        [Heading] = 0xFF033D8B,
+        [InlineCode] = 0xFF953800,
+        [InlineCodeBackground] = 0xFFEAEAEA,
+        [UserBubble] = 0xFFE3ECF8,
+        [ToolCommand] = 0xFF8250DF,
+        [ToolEdit] = 0xFF953800,
+        [ToolRead] = 0xFF1B7C83,
+        [ToolAgent] = 0xFF1A7F37,
     };
 
     // On a computer, the colors of the former WPF app (its Views/Palette.cs), which kept the stock Fluent roles: softer

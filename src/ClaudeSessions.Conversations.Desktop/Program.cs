@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Controls;
 using ClaudeSessions.Adapters;
 using ClaudeSessions.Adapters.Bridge;
 using ClaudeSessions.Adapters.Consignes;
@@ -39,8 +40,19 @@ internal static class Program
         ConversationsApplication.Connect = ConnectionOf(args);
         return AppBuilder.Configure<ConversationsApplication>()
             .UsePlatformDetect()
-            .AfterSetup(_ => Snapshot.ArmIfAsked(args))
+            .AfterSetup(_ =>
+            {
+                ConversationsApplication.WindowIcon = AppIcon();
+                Snapshot.ArmIfAsked(args);
+            })
             .StartWithClassicDesktopLifetime(args);
+    }
+
+    // The icon the program carries, that of the WPF app, for the window and the taskbar.
+    private static WindowIcon? AppIcon()
+    {
+        using Stream? icon = typeof(Program).Assembly.GetManifestResourceStream("Conversations.ico");
+        return icon is null ? null : new WindowIcon(icon);
     }
 
     private static Func<Task<ConversationServices>> ConnectionOf(string[] args)

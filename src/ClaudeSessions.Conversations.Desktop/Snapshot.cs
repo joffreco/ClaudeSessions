@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using System.Globalization;
 using System.Linq;
@@ -15,7 +16,7 @@ namespace ClaudeSessions.Conversations.Desktop;
 
 /// <summary>
 /// For development: <c>--snapshot &lt;png&gt; [--size &lt;w&gt;x&lt;h&gt;] [--tab &lt;n&gt;] [--dark] [--rewind] [--consignes]
-/// [--drag &lt;x1,y1,x2,y2&gt;]</c> sizes the window, selects the n-th tab, waits for the conversation, opens the rewind
+/// [--drag &lt;x1,y1,x2,y2&gt;] [--away &lt;n&gt;,&lt;pixels&gt;]</c> sizes the window, selects the n-th tab, waits for the conversation, opens the rewind
 /// dialog or the consignes, or drags the mouse between two points of the window, if asked, printing what the drag
 /// selected, saves the window as an image and quits, so that a layout can be looked at without a screen, the phone's
 /// width and dark look included.
@@ -37,6 +38,8 @@ internal static class Snapshot
         bool rewind = args.Contains("--rewind");
         bool consignes = args.Contains("--consignes");
         double[]? drag = ValueAfter(args, "--drag")?.Split(',').Select(value => double.Parse(value, CultureInfo.InvariantCulture)).ToArray();
+        double[]? away = ValueAfter(args, "--away")?.Split(',').Select(value => double.Parse(value, CultureInfo.InvariantCulture)).ToArray();
+        int last = away is { Length: 2 } ? 14 : 9;
         if (args.Contains("--dark") && Application.Current is Application application)
         {
             // The phone's look: dark whatever the system's mode.
@@ -56,10 +59,23 @@ internal static class Snapshot
                 window.Width = width;
                 window.Height = height;
             }
-            if (ticks == 4 && tab > 0)
+            if ((ticks == 4 || (ticks == 11 && away is { Length: 2 })) && tab > 0)
             {
-                Button? button = window.GetVisualDescendants().OfType<Button>().Where(candidate => candidate.Content is DockPanel).Skip(tab - 1).FirstOrDefault();
-                button?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                ClickTab(window, tab);
+            }
+            if (ticks == 7 && away is { Length: 2 } && Thread(window) is ScrollViewer thread)
+            {
+                thread.Offset = new Vector(0, Math.Max(0, thread.Offset.Y - away[1]));
+                thread.UpdateLayout();
+                Console.WriteLine($"[away] left at: {TopText(window, thread)}");
+            }
+            if (ticks == 8 && away is { Length: 2 })
+            {
+                ClickTab(window, (int)away[0]);
+            }
+            if (ticks == 13 && away is { Length: 2 } && Thread(window) is ScrollViewer back)
+            {
+                Console.WriteLine($"[away] back at: {TopText(window, back)}");
             }
             if (ticks == 7 && rewind)
             {
@@ -81,7 +97,7 @@ internal static class Snapshot
             {
                 Drag(window, new Point(drag[0], drag[1]), new Point(drag[2], drag[3]));
             }
-            if (ticks == 9)
+            if (ticks == last)
             {
                 timer.Stop();
                 PixelSize size = new((int)window.Bounds.Width, (int)window.Bounds.Height);
@@ -92,6 +108,33 @@ internal static class Snapshot
             }
         };
         timer.Start();
+    }
+
+    private static void ClickTab(Window window, int tab)
+    {
+        Button? button = window.GetVisualDescendants().OfType<Button>().Where(candidate => candidate.Content is DockPanel).Skip(tab - 1).FirstOrDefault();
+        button?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+
+    // The conversation's scroller: the tallest one holding texts.
+    private static ScrollViewer? Thread(Window window)
+    {
+        return window.GetVisualDescendants().OfType<ScrollViewer>().Where(viewer => viewer.GetVisualDescendants().OfType<SelectableTextBlock>().Any()).MaxBy(viewer => viewer.Extent.Height);
+    }
+
+    // The start of the first text whose bottom is in sight, and where it sits.
+    private static string TopText(Window window, ScrollViewer thread)
+    {
+        List<string> seen = [];
+        foreach (SelectableTextBlock block in thread.GetVisualDescendants().OfType<SelectableTextBlock>().Where(block => block.IsEffectivelyVisible))
+        {
+            if (seen.Count < 3 && block.TranslatePoint(default, thread) is Point at && at.Y + block.Bounds.Height > 0)
+            {
+                string text = block.Inlines?.Text ?? block.Text ?? "";
+                seen.Add($"y={at.Y:0} {text[..Math.Min(50, text.Length)].Replace('\n', ' ')}");
+            }
+        }
+        return $"offset={thread.Offset.Y:0}/{thread.Extent.Height:0} | " + string.Join(" | ", seen);
     }
 
     // A left-button drag, as the mouse makes it: a press, moves by small steps, a release; then what each text took.

@@ -23,4 +23,14 @@ public static class ViewZoom
         };
         return Math.Round(Math.Clamp(next, ConversationLayout.MinZoom, ConversationLayout.MaxZoom), 2);
     }
+
+    /// <summary>Gives the zoom during a pinch, in whole steps, so that the view is laid out again only when a step is crossed.</summary>
+    /// <param name="start">The zoom when the two fingers came down.</param>
+    /// <param name="scale">How far the fingers have spread since, 1 when they have not moved.</param>
+    /// <returns>The new zoom, a whole number of steps within <see cref="ConversationLayout.MinZoom"/> and <see cref="ConversationLayout.MaxZoom"/>.</returns>
+    public static double Pinched(double start, double scale)
+    {
+        double steps = Math.Round(start * scale / Step);
+        return Math.Round(Math.Clamp(steps * Step, ConversationLayout.MinZoom, ConversationLayout.MaxZoom), 2);
+    }
 }

@@ -19,6 +19,7 @@
 - src/ClaudeSessions.Adapters: JSON stores, settings file, hook record reader, OSC title parser, WSL command line, DTOs (src/ClaudeSessions.Adapters)
 - src/ClaudeSessions.Terminal: the terminal of a tab, ConPTY process and Windows Terminal control, shared by the apps that host sessions (src/ClaudeSessions.Terminal)
 - src/ClaudeSessions.Windows: WPF hosting, keyboard router, single-instance gate, views (src/ClaudeSessions.Windows)
+- Conversations: Avalonia app for Windows and Android; UI in .Conversations.Ui, hosts .Desktop and .Mobile; .Conversations is the old WPF app (src/ClaudeSessions.Conversations*)
 - tests/ClaudeSessions.Tests: unit tests for Core and Adapters with in-memory fakes (tests/ClaudeSessions.Tests)
 - wsl/: per-tab launcher, SessionStart hook and one-command setup script (wsl/claude-sessions-tab, wsl/claude-sessions-hook.sh, wsl/setup.sh)
 - icon/: Python script drawing the .ico from pixel grids (icon/make_icon.py)
@@ -30,6 +31,7 @@
 - Closed tabs: the 10 last closed tabs are kept; Ctrl+Shift+R reopens the last one (README.md)
 - Shortcuts: new tab, new tab in chosen folder, close, reopen, new window, next/previous tab, copy/paste, zoom (README.md, src/ClaudeSessions.Windows/Hosting/KeyboardRouter.cs)
 - Sync: hook records read every 30 s and on window close or quit, waiting at most 2 s (README.md, src/ClaudeSessions.Core/Application/SessionSynchronizer.cs)
+- Colors: Conversations' palette names each color in words (white, yellow…); Sessions draws no Markdown, Claude Code colors its terminals (src/ClaudeSessions.Conversations.Ui/Palette.cs)
 
 ## Data
 - workspace.json: windows (with an optional name), tabs and closed tabs in %LOCALAPPDATA%\ClaudeSessions; unreadable file set aside as workspace.json.bad (README.md)
@@ -43,6 +45,7 @@
 
 ## Build and run
 - Publish: ./publish.sh from WSL downloads the terminal control (pinned, SHA-512 checked) into vendor/terminal and publishes win-x64 into publish/, Conversations into publish/Conversations/; --conversations publishes it alone (README.md, publish.sh)
+- Snapshot: dotnet run --project src/ClaudeSessions.Conversations.Desktop -- --snapshot /tmp/x.png --dark --tab 2 renders a PNG from WSL; --tab counts from 1, without it no tab opens (Snapshot.cs)
 - Tests: dotnet test tests/ClaudeSessions.Tests; format check with dotnet format --verify-no-changes (README.md)
 - Prerequisites: Windows 10 1809+ x64, Desktop Runtime 10; in WSL .NET 10 SDK, curl, openssl, unzip, jq, claude on PATH (README.md)
 

@@ -49,32 +49,33 @@ internal static class Palette
     public const double CodeSize = 13;
 
     // Three levels of surface over the background (card, bubble, subtle), one accent kept for what acts, and
-    // muted signal colors.
+    // muted signal colors. Each line names its color in plain words, as a person describing the screen would, so
+    // that a search for "yellow" or "white" lands here.
     private static readonly Dictionary<string, uint> Dark = new()
     {
-        [Background] = 0xFF0C0C0C,
-        [Text] = 0xFFE6E6E6,
-        [Secondary] = 0xFFA3A3A3,
-        [Tertiary] = 0xFF737373,
-        [Card] = 0xFF131313,
-        [Bubble] = 0xFF1E1E1E,
-        [Stroke] = 0xFF2A2A2A,
-        [Subtle] = 0xFF262626,
-        [AnswerRule] = 0x994C8DF6,
-        [Accent] = 0xFF4C8DF6,
-        [Success] = 0xFF3FB950,
-        [Critical] = 0xFFF85149,
-        [Finished] = 0x333FB950,
-        [Approval] = 0x66F7931E,
-        [Strong] = 0xFF79B8FF,
-        [Heading] = 0xFF58A6FF,
-        [InlineCode] = 0xFFE3A86B,
-        [InlineCodeBackground] = 0xFF1E1E1E,
-        [UserBubble] = 0xFF1A2433,
-        [ToolCommand] = 0xFFC297FF,
-        [ToolEdit] = 0xFFE3A86B,
-        [ToolRead] = 0xFF56D4DD,
-        [ToolAgent] = 0xFF3FB950,
+        [Background] = 0xFF0C0C0C, // near black
+        [Text] = 0xFFE6E6E6, // body text: light grey, reads as white (soft grey #CCCCCC on a computer, below)
+        [Secondary] = 0xFFA3A3A3, // mid grey
+        [Tertiary] = 0xFF737373, // dim grey
+        [Card] = 0xFF131313, // near black
+        [Bubble] = 0xFF1E1E1E, // dark grey
+        [Stroke] = 0xFF2A2A2A, // dark grey
+        [Subtle] = 0xFF262626, // dark grey
+        [AnswerRule] = 0x994C8DF6, // translucent blue
+        [Accent] = 0xFF4C8DF6, // blue
+        [Success] = 0xFF3FB950, // green
+        [Critical] = 0xFFF85149, // red
+        [Finished] = 0x333FB950, // faint green
+        [Approval] = 0x66F7931E, // translucent orange
+        [Strong] = 0xFF79B8FF, // bold text: light blue
+        [Heading] = 0xFF58A6FF, // headings: blue
+        [InlineCode] = 0xFFE3A86B, // inline code: amber orange, often called yellow
+        [InlineCodeBackground] = 0xFF1E1E1E, // dark grey
+        [UserBubble] = 0xFF1A2433, // dark navy blue
+        [ToolCommand] = 0xFFC297FF, // Bash lines: violet, purple
+        [ToolEdit] = 0xFFE3A86B, // Edit and Write lines: amber orange, often called yellow
+        [ToolRead] = 0xFF56D4DD, // Read and Grep lines: cyan, turquoise
+        [ToolAgent] = 0xFF3FB950, // agent lines: green
     };
 
     private static readonly Dictionary<string, uint> Light = new()
@@ -108,7 +109,7 @@ internal static class Palette
     // text, the Windows green for an idle tab and a stronger green for a finished one.
     private static readonly Dictionary<string, uint> DesktopDark = new()
     {
-        [Text] = 0xFFCCCCCC,
+        [Text] = 0xFFCCCCCC, // body text on a computer: soft grey, reads as white
         [Secondary] = 0xFF9A9A9A,
         [Tertiary] = 0xFF767676,
         [Card] = 0xFF141414,

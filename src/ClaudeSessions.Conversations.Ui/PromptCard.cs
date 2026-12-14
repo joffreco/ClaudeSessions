@@ -30,7 +30,7 @@ internal static class PromptCard
     {
         StackPanel content = prompt.IsQuestion ? Questions(prompt, asker, answer, complain)
             : prompt.IsPlan ? Plan(prompt, answer, approvePlan, complain)
-            : Permission(prompt, answer);
+            : Permission(prompt, asker, answer);
         return new Border
         {
             Child = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = CardMaxHeight },
@@ -132,10 +132,10 @@ internal static class PromptCard
     }
 
     // What the tool would do, then Yes, Yes and stop asking when Claude Code offers it, or No with a reason.
-    private static StackPanel Permission(PermissionPrompt prompt, Action<PermissionAnswer> answer)
+    private static StackPanel Permission(PermissionPrompt prompt, string asker, Action<PermissionAnswer> answer)
     {
         StackPanel panel = new();
-        panel.Children.Add(Title("Claude demande l'autorisation : " + prompt.ToolName));
+        panel.Children.Add(Title(asker + " demande l'autorisation : " + prompt.ToolName));
         if (prompt.Details.Length > 0)
         {
             panel.Children.Add(Secondary(prompt.Details, new Thickness(0, 4, 0, 0)));
@@ -149,7 +149,7 @@ internal static class PromptCard
                 Margin = new Thickness(0, 6, 0, 6),
             });
         }
-        TextBox reason = Comment("Pourquoi non (facultatif), dit à Claude");
+        TextBox reason = Comment("Pourquoi non (facultatif), dit à " + asker);
         Button yes = Accent("Oui");
         yes.Click += (_, _) => answer(new PermissionAnswer(prompt.Id, true));
         Button no = Plain("Non");

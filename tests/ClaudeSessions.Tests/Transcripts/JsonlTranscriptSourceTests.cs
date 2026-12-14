@@ -398,15 +398,64 @@ public sealed class JsonlTranscriptSourceTests
         using TempFolder folder = new();
         using TempFolder cache = new();
         string output = string.Join("\n", Enumerable.Repeat(new string('x', 99), 1_000));
-        Write(folder, Prompt("p1", null, "Lis"), Reply("a1", "p1", "m1", Use("t1", "Read")), Result("r1", "a1", "t1", output));
+        Write(folder, Prompt("p1", null, "Lis"), Billed("a1", "p1", "m1", Use("t1", "Read"), 1_000), Result("r1", "a1", "t1", output), Billed("a2", "r1", "m2", Text("Lu"), 26_000));
         JsonlTranscriptSource first = new(folder.Path, snapshots: new TranscriptSnapshots(cache.Path));
         await first.ReadAsync(Session);
         await first.ReadAsync(other);
 
         Conversation restored = (await new JsonlTranscriptSource(folder.Path, snapshots: new TranscriptSnapshots(cache.Path)).ReadAsync(Session))!;
 
-        ToolCall read = Assert.IsType<ToolCall>(Assert.IsType<AssistantMessage>(restored.Entries[1]).Blocks[0]);
+        AssistantMessage reply = Assert.IsType<AssistantMessage>(restored.Entries[1]);
+        ToolCall read = Assert.IsType<ToolCall>(reply.Blocks[0]);
         Assert.Equal(new ResultSize(1_000, 100_000, 0), read.Result!.Measured);
+        Assert.Equal((25_000, "{\"command\":\"ls\"}".Length), (reply.AddedTokens, read.InputLength));
+    }
+
+    /// <summary>
+    /// A reply that called tools added to the context exactly what the next reply read more than it: the calls, their
+    /// results and what came with them.
+    /// </summary>
+    [Fact]
+    public async Task Reads_what_a_reply_added_to_the_context()
+    {
+        using TempFolder folder = new();
+        Write(
+            folder,
+            Prompt("p1", null, "Cherche"),
+            Billed("a1", "p1", "m1", Use("t1", "Bash"), 46_659),
+            Result("r1", "a1", "t1", "trouvé"),
+            Billed("a2", "r1", "m2", Use("t2", "Bash"), 47_012),
+            Result("r2", "a2", "t2", "rien"));
+
+        IReadOnlyList<ConversationEntry> entries = await ReadEntries(folder);
+
+        Assert.Equal(353, Assert.IsType<AssistantMessage>(entries[1]).AddedTokens);
+        // The last reply waits for the next one to know what it added.
+        Assert.Null(Assert.IsType<AssistantMessage>(entries[2]).AddedTokens);
+    }
+
+    /// <summary>
+    /// What a reply added stays unknown when a prompt came before the next reply, or when the context shrank, as
+    /// after a compaction, and when the transcript does not tell the context.
+    /// </summary>
+    [Fact]
+    public async Task Leaves_unknown_what_a_reply_added_past_a_prompt_or_a_drop()
+    {
+        using TempFolder folder = new();
+        Write(
+            folder,
+            Prompt("p1", null, "Un"),
+            Billed("a1", "p1", "m1", Text("Fait"), 10_000),
+            Prompt("p2", "a1", "Deux"),
+            Billed("a2", "p2", "m2", Use("t2", "Bash"), 12_000),
+            Result("r2", "a2", "t2", "ok"),
+            Billed("a3", "r2", "m3", Use("t3", "Bash"), 3_000),
+            Result("r3", "a3", "t3", "ok"),
+            Reply("a4", "r3", "m4", Text("Fini")));
+
+        IReadOnlyList<ConversationEntry> entries = await ReadEntries(folder);
+
+        Assert.All(entries.OfType<AssistantMessage>(), reply => Assert.Null(reply.AddedTokens));
     }
 
     /// <summary>A transcript that no longer starts with the same bytes is read again from the start.</summary>
@@ -740,6 +789,13 @@ public sealed class JsonlTranscriptSourceTests
     private static string Reply(string uuid, string parent, string messageId, object block, bool sidechain = false)
     {
         return Line(new { type = "assistant", uuid, parentUuid = parent, isSidechain = sidechain, timestamp = Time, message = new { id = messageId, role = "assistant", content = new[] { block } } });
+    }
+
+    // A reply that tells the context it read: two tokens sent fresh, the rest split between the cache's write and read.
+    private static string Billed(string uuid, string parent, string messageId, object block, int context)
+    {
+        var usage = new { input_tokens = 2, cache_creation_input_tokens = 100, cache_read_input_tokens = context - 102, output_tokens = 50 };
+        return Line(new { type = "assistant", uuid, parentUuid = parent, isSidechain = false, timestamp = Time, message = new { id = messageId, role = "assistant", usage, content = new[] { block } } });
     }
 
     private static string Result(string uuid, string parent, string toolUseId, string text, bool error = false)

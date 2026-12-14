@@ -23,25 +23,43 @@ public sealed class ContextCostTests
         Assert.Null(ContextCost.Of([new ToolCall("t1", "Bash", "{}", null)]));
     }
 
-    /// <summary>The cost of calls adds their results: about four characters a token, a flat cost per image.</summary>
+    /// <summary>
+    /// The estimated cost of calls adds their arguments and their results: about four characters a token, a flat cost
+    /// per image.
+    /// </summary>
     [Fact]
-    public void Adds_the_results_of_calls()
+    public void Adds_the_arguments_and_results_of_calls()
     {
         ToolCall bash = new("t1", "Bash", "{}", new ToolResult("12345\n123", false));
         ToolCall read = new("t2", "Read", "{}", new ToolResult("[image]", false));
-        ToolCall running = new("t3", "Bash", "{}", null);
+        ToolCall running = new("t3", "Bash", "{\"command\":\"sleep 9\"}", null);
 
         ContextCost? cost = ContextCost.Of([bash, read, running]);
 
-        Assert.Equal(new ContextCost(2, 1, 3 + ContextCost.TokensPerImage), cost);
+        // 10 characters of results and 4 of arguments: 4 tokens.
+        Assert.Equal(new ContextCost(2, 1, 4 + ContextCost.TokensPerImage), cost);
     }
 
-    /// <summary>A size measured before the text was cut wins over the cut text.</summary>
+    /// <summary>Sizes measured before the texts were cut win over the cut texts.</summary>
     [Fact]
-    public void Counts_the_whole_result_rather_than_its_cut_text()
+    public void Counts_whole_arguments_and_results_rather_than_their_cut_text()
     {
-        ToolCall read = new("t1", "Read", "{}", new ToolResult("début…", false, Size: new ResultSize(1_850, 96_000, 0)));
+        ToolCall write = new("t1", "Write", "{\"content\":\"début…", new ToolResult("début…", false, Size: new ResultSize(1_850, 96_000, 0)), InputLength: 4_000);
 
-        Assert.Equal(new ContextCost(1_850, 0, 24_000), ContextCost.Of([read]));
+        Assert.Equal(new ContextCost(1_850, 0, 25_000), ContextCost.Of([write]));
+    }
+
+    /// <summary>The calls of a reply that knows what it added cost that, exactly, when they are all its calls.</summary>
+    [Fact]
+    public void Takes_what_the_reply_added_for_all_its_calls()
+    {
+        ToolCall first = new("t1", "Bash", "{}", new ToolResult("un", false));
+        ToolCall second = new("t2", "Bash", "{}", new ToolResult("deux", false));
+        AssistantMessage reply = new(null, [first, new AssistantText("Puis"), second], AddedTokens: 353);
+
+        Assert.Equal(new ContextCost(2, 0, 353, Exact: true), ContextCost.Of([first, second], reply));
+        // Some of its calls only: an estimate, the reply's tokens covering the others too.
+        Assert.False(ContextCost.Of([first], reply)!.Exact);
+        Assert.False(ContextCost.Of([first, second], reply with { AddedTokens = null })!.Exact);
     }
 }

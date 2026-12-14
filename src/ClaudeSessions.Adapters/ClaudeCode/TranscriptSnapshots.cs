@@ -25,7 +25,7 @@ public sealed class TranscriptSnapshots
     public static readonly TimeSpan Expiry = TimeSpan.FromDays(7);
 
     // Bump whenever what is written changes: an older snapshot is then ignored and read again.
-    private const int FormatVersion = 4;
+    private const int FormatVersion = 5;
     private const string Magic = "CSTS";
     private const string Extension = ".snapshot";
     private const string TailMagic = "CSTL";
@@ -345,6 +345,7 @@ public sealed class TranscriptSnapshots
                 writer.Write(size.Characters);
                 writer.Write(size.Images);
             }
+            writer.Write(block.InputLength);
         }
         writer.Write(record.AttachmentType);
         WriteList(writer, record.SkillNames);
@@ -365,6 +366,7 @@ public sealed class TranscriptSnapshots
         }
         WriteOptional(writer, record.AgentId);
         writer.Write(record.AgentInBackground);
+        writer.Write(record.ContextTokens);
     }
 
     private static TranscriptRecord ReadRecord(BinaryReader reader)
@@ -391,7 +393,8 @@ public sealed class TranscriptSnapshots
         for (int index = 0; index < blockCount; index++)
         {
             TranscriptBlock block = new(reader.ReadString(), reader.ReadString(), reader.ReadString(), reader.ReadString(), reader.ReadString(), reader.ReadBoolean());
-            blocks.Add(reader.ReadBoolean() ? block with { Size = new ResultSize(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32()) } : block);
+            block = reader.ReadBoolean() ? block with { Size = new ResultSize(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32()) } : block;
+            blocks.Add(block with { InputLength = reader.ReadInt32() });
         }
         string attachmentType = reader.ReadString();
         IReadOnlyList<string>? skillNames = ReadList(reader);
@@ -407,8 +410,9 @@ public sealed class TranscriptSnapshots
         long? durationMs = reader.ReadBoolean() ? reader.ReadInt64() : null;
         string? agentId = ReadOptional(reader);
         bool agentInBackground = reader.ReadBoolean();
+        int contextTokens = reader.ReadInt32();
         return new TranscriptRecord(kind, uuid, parentUuid, logicalParentUuid, isSidechain, isMeta, isCompactSummary, subtype, messageId, timestamp, text, blocks,
-            attachmentType, skillNames, isInitialListing, patch, stopReason, outputTokens, durationMs, agentId, agentInBackground);
+            attachmentType, skillNames, isInitialListing, patch, stopReason, outputTokens, durationMs, agentId, agentInBackground, contextTokens);
     }
 
     private static void WriteOptional(BinaryWriter writer, string? value)

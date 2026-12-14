@@ -122,6 +122,7 @@ internal static class TranscriptLineParser
         string? messageId = null;
         string stopReason = "";
         int outputTokens = 0;
+        int contextTokens = 0;
         if (root.TryGetProperty("message", out JsonElement message) && message.ValueKind == JsonValueKind.Object)
         {
             message.TryGetProperty("content", out content);
@@ -130,6 +131,8 @@ internal static class TranscriptLineParser
             if (message.TryGetProperty("usage", out JsonElement usage) && usage.ValueKind == JsonValueKind.Object)
             {
                 outputTokens = Number(usage, "output_tokens");
+                // The context the model read: what was sent fresh, what went into the cache and what came from it.
+                contextTokens = Number(usage, "input_tokens") + Number(usage, "cache_creation_input_tokens") + Number(usage, "cache_read_input_tokens");
             }
         }
         else
@@ -154,7 +157,8 @@ internal static class TranscriptLineParser
             OutputTokens: outputTokens,
             DurationMs: root.TryGetProperty("durationMs", out JsonElement duration) && duration.ValueKind == JsonValueKind.Number && duration.TryGetInt64(out long milliseconds) ? milliseconds : null,
             AgentId: AgentIdOf(root),
-            AgentInBackground: AgentInBackground(root));
+            AgentInBackground: AgentInBackground(root),
+            ContextTokens: contextTokens);
     }
 
     // toolUseResult of a call that started a subagent: an Agent call, or a skill forked into an agent.
@@ -276,7 +280,7 @@ internal static class TranscriptLineParser
                 "text" => new TranscriptBlock(type, CappedText(block, "text"), "", "", "", false),
                 "thinking" => new TranscriptBlock(type, CappedText(block, "thinking"), "", "", "", false),
                 "image" => new TranscriptBlock(type, "[image]", "", "", "", false),
-                "tool_use" => new TranscriptBlock(type, "", Text(block, "id"), Text(block, "name"), CappedRaw(block, "input"), false),
+                "tool_use" => new TranscriptBlock(type, "", Text(block, "id"), Text(block, "name"), CappedRaw(block, "input"), false, InputLength: RawLength(block, "input")),
                 "tool_result" => new TranscriptBlock(type, ResultText(block), Text(block, "tool_use_id"), "", "", Flag(block, "is_error"), ResultSizeOf(block)),
                 _ => new TranscriptBlock(type, "", "", "", "", false),
             });
@@ -455,6 +459,12 @@ internal static class TranscriptLineParser
         {
             ArrayPool<char>.Shared.Return(buffer);
         }
+    }
+
+    // The length of a value's raw JSON, in UTF-8 bytes, whole: 0 when it is missing.
+    private static int RawLength(JsonElement element, string name)
+    {
+        return element.TryGetProperty(name, out JsonElement value) ? JsonMarshal.GetRawUtf8Value(value).Length : 0;
     }
 
     // The raw JSON of a value, such as a tool's input, cut at the cap without making it whole first.

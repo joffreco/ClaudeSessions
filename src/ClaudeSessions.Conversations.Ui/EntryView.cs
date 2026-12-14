@@ -164,7 +164,7 @@ internal static class EntryView
                 calls.Add(call);
                 continue;
             }
-            FlushCalls(panel, calls);
+            FlushCalls(panel, calls, reply);
             if (block is AssistantThinking thinking)
             {
                 panel.Children.Add(Thinking(thinking.Text));
@@ -183,7 +183,7 @@ internal static class EntryView
                 panel.Children.Add(update);
             }
         }
-        FlushCalls(panel, calls);
+        FlushCalls(panel, calls, reply);
         if (answer is not null)
         {
             // Under the answer, as the chat apps put it: the whole answer in one press, however long.
@@ -267,7 +267,7 @@ internal static class EntryView
 
     // Consecutive tool calls fold into one discreet line, as in the Claude app: a wrench, what was called, its
     // state, and a chevron that unfolds the calls, each on its own line that unfolds its argument and result.
-    private static void FlushCalls(StackPanel panel, List<ToolCall> calls)
+    private static void FlushCalls(StackPanel panel, List<ToolCall> calls, AssistantMessage reply)
     {
         if (calls.Count == 0)
         {
@@ -284,13 +284,13 @@ internal static class EntryView
             foreach (ToolCall call in calls)
             {
                 StackPanel details = Call(call);
-                list.Children.Add(Fold(Icons.Tool, Wording.CallLine(call), StateOf([call]), details, code: true, lead: call.Name, note: CostOf([call])));
+                list.Children.Add(Fold(Icons.Tool, Wording.CallLine(call), StateOf([call]), details, code: true, lead: call.Name, note: CostOf(ContextCost.Of([call]))));
                 list.Children.Add(details);
             }
             body = list;
         }
         StackPanel group = new() { Margin = new Thickness(0, 2, 0, 6) };
-        group.Children.Add(Fold(Icons.Tool, Wording.CallsHeader(calls), StateOf(calls), body, code: calls.Count == 1, lead: calls.Count == 1 ? calls[0].Name : null, note: CostOf(calls)));
+        group.Children.Add(Fold(Icons.Tool, Wording.CallsHeader(calls), StateOf(calls), body, code: calls.Count == 1, lead: calls.Count == 1 ? calls[0].Name : null, note: CostOf(ContextCost.Of(calls, reply))));
         group.Children.Add(body);
         panel.Children.Add(group);
         calls.Clear();
@@ -386,11 +386,11 @@ internal static class EntryView
         return button;
     }
 
-    // What calls put in the model's context, small under their line: dim grey, amber from 2 k estimated tokens, red
-    // from 10 k, so the call that swelled the context stands out. None before a result came back.
-    private static TextBlock? CostOf(IReadOnlyList<ToolCall> calls)
+    // What calls put in the model's context, small under their line: dim grey, amber from 2 k tokens, red from 10 k,
+    // so the call that swelled the context stands out. None before a result came back.
+    private static TextBlock? CostOf(ContextCost? found)
     {
-        if (ContextCost.Of(calls) is not ContextCost cost)
+        if (found is not ContextCost cost)
         {
             return null;
         }

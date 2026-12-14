@@ -33,8 +33,13 @@ internal static partial class ConversationMapper
         Dictionary<string, List<TranscriptRecord>> replies = ReplyLines(branch, all, includeSidechain);
         HashSet<string> shown = new(StringComparer.Ordinal);
         List<ConversationEntry> entries = [];
+        // The last reply, by its place in the entries, and the context it read: the next reply's context, less this
+        // one, is exactly what the last reply added, as long as nothing else came in between.
+        int? lastReply = null;
+        int lastContext = 0;
         foreach (TranscriptRecord record in branch)
         {
+            bool opensReply = record.Kind == TranscriptLineParser.Assistant && (record.MessageId is null || !shown.Contains(record.MessageId));
             ConversationEntry? entry = record.Kind switch
             {
                 TranscriptLineParser.Assistant => Reply(record, replies, results, shown),
@@ -45,12 +50,36 @@ internal static partial class ConversationMapper
                 _ when record.AttachmentType == TranscriptLineParser.QueuedCommand && (includeSidechain || !record.IsSidechain) && !record.IsMeta && record.Text is { Length: > 0 } queued => Classify(record.Timestamp, queued),
                 _ => null,
             };
+            if (opensReply)
+            {
+                int context = ContextOf(record, replies);
+                if (lastReply is int index && lastContext > 0 && context > lastContext && entries[index] is AssistantMessage last)
+                {
+                    entries[index] = last with { AddedTokens = context - lastContext };
+                }
+                lastReply = entry is AssistantMessage ? entries.Count : null;
+                lastContext = context;
+            }
+            else if (entry is not null)
+            {
+                // A prompt, a command, a compaction: the context grew by more than the last reply.
+                lastReply = null;
+                lastContext = 0;
+            }
             if (entry is not null)
             {
                 entries.Add(entry);
             }
         }
         return entries;
+    }
+
+    // The context a reply read, the same on each of its lines; 0 when the transcript does not tell.
+    private static int ContextOf(TranscriptRecord record, Dictionary<string, List<TranscriptRecord>> replies)
+    {
+        return record.MessageId is not null && replies.TryGetValue(record.MessageId, out List<TranscriptRecord>? lines)
+            ? lines.Max(line => line.ContextTokens)
+            : record.ContextTokens;
     }
 
     /// <summary>
@@ -120,11 +149,11 @@ internal static partial class ConversationMapper
     {
         if (!results.TryGetValue(block.ToolUseId, out TranscriptRecord? answer))
         {
-            return new ToolCall(block.ToolUseId, block.Name, block.Input, null, MessagedAgentId: MessagedAgentOf(block));
+            return new ToolCall(block.ToolUseId, block.Name, block.Input, null, MessagedAgentId: MessagedAgentOf(block), InputLength: block.InputLength);
         }
         TranscriptBlock result = answer.Blocks.First(b => b.Type == "tool_result" && b.ToolUseId == block.ToolUseId);
         return new ToolCall(block.ToolUseId, block.Name, block.Input, new ToolResult(Plain(result.Text), result.IsError, answer.Patch, result.Size),
-            answer.AgentId, answer.AgentInBackground, MessagedAgentOf(block));
+            answer.AgentId, answer.AgentInBackground, MessagedAgentOf(block), block.InputLength);
     }
 
     // SendMessage names its addressee in "to": an agent by its id, or a session by its name, which is not an agent's.

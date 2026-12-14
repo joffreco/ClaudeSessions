@@ -10,4 +10,5 @@ namespace ClaudeSessions.Adapters.ClaudeCode.Dto;
 /// <param name="Input">For tool_use, the arguments as JSON.</param>
 /// <param name="IsError">For tool_result, true when the call failed.</param>
 /// <param name="Size">For tool_result, the size of the whole result, measured before <paramref name="Text"/> was cut.</param>
-public sealed record TranscriptBlock(string Type, string Text, string ToolUseId, string Name, string Input, bool IsError, ResultSize? Size = null);
+/// <param name="InputLength">For tool_use, the length of the whole arguments' JSON, in UTF-8 bytes, measured before <paramref name="Input"/> was cut.</param>
+public sealed record TranscriptBlock(string Type, string Text, string ToolUseId, string Name, string Input, bool IsError, ResultSize? Size = null, int InputLength = 0);

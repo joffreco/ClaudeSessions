@@ -26,6 +26,7 @@ namespace ClaudeSessions.Adapters.ClaudeCode.Dto;
 /// <param name="DurationMs">For a turn_duration system line, how long the turn took, in milliseconds; null otherwise.</param>
 /// <param name="AgentId">For the tool result of a call that started a subagent (an Agent call, or a skill forked into an agent), the agent's id; null otherwise.</param>
 /// <param name="AgentInBackground">For such a tool result, true when the agent runs in the background, its result coming later.</param>
+/// <param name="ContextTokens">For an assistant line, the tokens of context the model read for its reply, cached or not; 0 otherwise or when the transcript does not tell.</param>
 public sealed record TranscriptRecord(
     string Kind,
     string Uuid,
@@ -47,4 +48,5 @@ public sealed record TranscriptRecord(
     int OutputTokens = 0,
     long? DurationMs = null,
     string? AgentId = null,
-    bool AgentInBackground = false);
+    bool AgentInBackground = false,
+    int ContextTokens = 0);

@@ -162,8 +162,8 @@ internal static class Wording
     public static string AgentSender(AgentMessage message) => message.Sender.Length == 0 ? "Sous-agent" : message.Sender;
 
     /// <summary>
-    /// What calls put in the model's context, under their line: « 32 l. · ~0,4 k », « image · ~1,5 k »; a few
-    /// characters show as « &lt; 0,1 k ».
+    /// What calls put in the model's context, under their line: « 32 l. · 1 053 jetons » when the transcript told it,
+    /// « 32 l. · ≈ 350 jetons » or « image · ≈ 1,5 k jetons » when estimated.
     /// </summary>
     /// <param name="cost">The calls' cost.</param>
     /// <returns>The line.</returns>
@@ -178,9 +178,18 @@ internal static class Wording
         {
             parts.Add(cost.Images == 1 ? "image" : cost.Images.ToString(French) + " images");
         }
-        double thousands = cost.Tokens / 1000.0;
-        parts.Add(cost.Tokens < 50 ? "< 0,1 k"
-            : "~" + thousands.ToString(thousands < 10 ? "0.0" : "N0", French) + " k");
+        if (cost.Exact)
+        {
+            parts.Add(cost.Tokens.ToString("N0", French) + " jetons");
+        }
+        else
+        {
+            // An estimate shows no more digits than it is worth: tens below a thousand, then tenths of a thousand.
+            double thousands = cost.Tokens / 1000.0;
+            parts.Add("≈ " + (cost.Tokens < 1000
+                ? Math.Max(10, (int)Math.Round(cost.Tokens / 10.0) * 10).ToString(French)
+                : thousands.ToString(thousands < 10 ? "0.0" : "N0", French) + " k") + " jetons");
+        }
         return string.Join(" · ", parts);
     }
 

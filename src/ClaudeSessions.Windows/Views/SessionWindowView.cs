@@ -578,8 +578,8 @@ internal sealed class SessionWindowView : Window
         menu.Items.Add(MenuItem("Nouvel onglet", "Ctrl+Maj+T", () => TryExecute(AppCommand.NewTab)));
         menu.Items.Add(MenuItem("Nouvel onglet dans…", "Ctrl+Maj+O", () => TryExecute(AppCommand.NewTabIn)));
         menu.Items.Add(MenuItem("Nouvelle fenêtre", "Ctrl+Maj+N", () => TryExecute(AppCommand.NewWindow)));
-        menu.Items.Add(MenuItem("Nouvel onglet Ministral", "", () => _coordinator.NewTab(this, TabKind.Ministral)));
-        menu.Items.Add(MenuItem("Nouvelle fenêtre Ministral", "", () => _coordinator.NewWindow(TabKind.Ministral)));
+        menu.Items.Add(MenuItem("Nouvel onglet " + TabKindTraits.Ollama.ProgramName, "", () => _coordinator.NewTab(this, TabKind.Ollama)));
+        menu.Items.Add(MenuItem("Nouvelle fenêtre " + TabKindTraits.Ollama.ProgramName, "", () => _coordinator.NewWindow(TabKind.Ollama)));
         menu.Items.Add(MenuItem("Aller à un onglet…", "Ctrl+Maj+P", () => TryExecute(AppCommand.SwitchTab)));
         menu.Items.Add(MenuItem("Rouvrir l'onglet fermé", "Ctrl+Maj+R", () => TryExecute(AppCommand.ReopenClosedTab)));
         menu.Items.Add(new Separator());

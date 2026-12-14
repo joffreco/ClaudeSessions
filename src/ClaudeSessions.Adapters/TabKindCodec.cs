@@ -6,14 +6,14 @@ namespace ClaudeSessions.Adapters;
 internal static class TabKindCodec
 {
     // Kept as written by older versions, which named the local model's tabs after Ministral.
-    private const string Ministral = "ministral";
+    private const string Ollama = "ministral";
 
     /// <summary>Gives the string saved for a kind of tab.</summary>
     /// <param name="kind">The kind.</param>
     /// <returns>The string; null for a Claude Code session, which saves no kind.</returns>
     public static string? Write(TabKind kind)
     {
-        return kind == TabKind.Ministral ? Ministral : null;
+        return kind == TabKind.Ollama ? Ollama : null;
     }
 
     /// <summary>Gives the kind of tab a saved string names.</summary>
@@ -21,6 +21,6 @@ internal static class TabKindCodec
     /// <returns>The kind; a Claude Code session for none or for a kind this version does not know, as before the field existed.</returns>
     public static TabKind Read(string? text)
     {
-        return text == Ministral ? TabKind.Ministral : TabKind.Claude;
+        return text == Ollama ? TabKind.Ollama : TabKind.Claude;
     }
 }

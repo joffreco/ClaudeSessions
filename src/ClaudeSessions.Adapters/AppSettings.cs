@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using ClaudeSessions.Core.Domain;
 
 namespace ClaudeSessions.Adapters;
@@ -35,18 +36,22 @@ public sealed record AppSettings
     /// <summary>TCP port of the bridge through which another device follows and drives the sessions; 0 leaves the bridge off.</summary>
     public int BridgePort { get; init; }
 
-    /// <summary>WSL path of the launcher of a tab that chats with the local model (ollama-connector, from the ollama-local repo).</summary>
-    public string MinistralLauncherPath { get; init; } = "/home/joff/.local/bin/ollama-connector";
+    /// <summary>
+    /// WSL path of the launcher of a tab that chats with the local model (ollama-connector, from the ollama-local repo);
+    /// read from settings.json under its former name.
+    /// </summary>
+    [JsonPropertyName("ministralLauncherPath")]
+    public string OllamaLauncherPath { get; init; } = "/home/joff/.local/bin/ollama-connector";
 
     /// <summary>WSL folder where a tab that chats with the local model runs, the only one the model may read and write.</summary>
-    public string MinistralCwd => WslHome.TrimEnd('/') + "/ministral";
+    public string OllamaCwd => WslHome.TrimEnd('/') + "/ministral";
 
     /// <summary>Gives the WSL path of the launcher of a kind of tab.</summary>
     /// <param name="kind">The kind of tab.</param>
     /// <returns>ollama-connector for a tab that chats with the local model, claude-sessions-tab otherwise.</returns>
     public string LauncherFor(TabKind kind)
     {
-        return kind == TabKind.Ministral ? MinistralLauncherPath : LauncherPath;
+        return kind == TabKind.Ollama ? OllamaLauncherPath : LauncherPath;
     }
 
     /// <summary>Gives the folder where every tab of a kind runs, when its program has one of its own.</summary>
@@ -54,11 +59,11 @@ public sealed record AppSettings
     /// <returns>The local model's folder for its tabs; null for Claude Code, which runs in the folder chosen for each tab.</returns>
     public string? FixedCwdFor(TabKind kind)
     {
-        return kind == TabKind.Ministral ? MinistralCwd : null;
+        return kind == TabKind.Ollama ? OllamaCwd : null;
     }
 
     /// <summary>Folder where ollama-connector keeps its conversations, one file per session, as Windows sees it.</summary>
-    public string MinistralChatsDirectory => WindowsPathOf(MinistralCwd + "/.conversations");
+    public string OllamaChatsDirectory => WindowsPathOf(OllamaCwd + "/.conversations");
 
     /// <summary>Folder where the sessions deposit their consignes, as Windows sees it.</summary>
     public string ConsignesDirectory => WindowsPathOf(WslHome.TrimEnd('/') + "/.claude/consignes");

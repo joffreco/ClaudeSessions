@@ -27,7 +27,7 @@ public sealed class PermissionPromptFilesTests : IDisposable
 
         Assert.NotNull(prompt);
         Assert.True(prompt.IsQuestion);
-        ClaudeQuestion question = Assert.Single(prompt.Questions);
+        PromptQuestion question = Assert.Single(prompt.Questions);
         Assert.Equal(("Quelle couleur ?", "Couleur", true), (question.Question, question.Header, question.MultiSelect));
         Assert.Equal([new QuestionOption("Rouge", "Chaud"), new QuestionOption("Bleu", "")], question.Options);
     }

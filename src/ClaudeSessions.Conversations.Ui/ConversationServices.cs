@@ -80,10 +80,10 @@ public sealed record ConversationServices(
         ITranscriptSource TranscriptsOf()
         {
             Dictionary<TabKind, ITranscriptSource> others = [];
-            // A bridge older than the Ministral tabs names no folder for them: their conversation then reads as empty.
-            if (roots.Ministral is string ministral)
+            // A bridge older than the Ollama tabs names no folder for them: their conversation then reads as empty.
+            if (roots.Ollama is string ollama)
             {
-                others[TabKind.Ministral] = new MinistralTranscriptSource(ministral, files);
+                others[TabKind.Ollama] = new OllamaTranscriptSource(ollama, files);
             }
             return new TabKindTranscriptSource(kinds, new JsonlTranscriptSource(roots.Projects, files, snapshots), others);
         }

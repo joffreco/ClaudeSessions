@@ -33,16 +33,16 @@ public sealed class WorkspaceDocumentMapperTests
 
     /// <summary>A tab that chats with the local model keeps its kind; a Claude tab writes none, as before the field, and an unknown kind reads as Claude.</summary>
     [Fact]
-    public void Keeps_the_kind_of_a_ministral_tab()
+    public void Keeps_the_kind_of_an_ollama_tab_under_its_former_name()
     {
-        SessionTab ministral = new(new TabId(System.Guid.NewGuid()), "/home/joff/ministral", new SessionId(System.Guid.NewGuid()), null, TabKind.Ministral);
-        WorkspaceDocument document = WorkspaceDocumentMapper.ToDocument(new Workspace([TestData.Window(WindowStatus.Open, ministral, TestData.Tab())], []));
+        SessionTab ollama = new(new TabId(System.Guid.NewGuid()), "/home/joff/ministral", new SessionId(System.Guid.NewGuid()), null, TabKind.Ollama);
+        WorkspaceDocument document = WorkspaceDocumentMapper.ToDocument(new Workspace([TestData.Window(WindowStatus.Open, ollama, TestData.Tab())], []));
 
         Workspace workspace = WorkspaceDocumentMapper.ToWorkspace(document);
         WorkspaceDocument unknown = document with { Windows = [document.Windows[0] with { Tabs = [document.Windows[0].Tabs[0] with { Kind = "autre" }] }] };
 
         Assert.Equal(["ministral", null], document.Windows[0].Tabs.Select(tab => tab.Kind));
-        Assert.Equal([TabKind.Ministral, TabKind.Claude], workspace.Windows[0].Tabs.Select(tab => tab.Kind));
+        Assert.Equal([TabKind.Ollama, TabKind.Claude], workspace.Windows[0].Tabs.Select(tab => tab.Kind));
         Assert.Equal(TabKind.Claude, WorkspaceDocumentMapper.ToWorkspace(unknown).Windows[0].Tabs[0].Kind);
     }
 

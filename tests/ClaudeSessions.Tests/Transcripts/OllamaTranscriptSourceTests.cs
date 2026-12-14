@@ -15,7 +15,7 @@ using Xunit;
 namespace ClaudeSessions.Tests.Transcripts;
 
 /// <summary>Reading the conversations of the tabs that chat with the local model.</summary>
-public sealed class MinistralTranscriptSourceTests
+public sealed class OllamaTranscriptSourceTests
 {
     private static readonly SessionId Session = new(Guid.Parse("aaaaaaaa-0000-0000-0000-00000000000a"));
     private static readonly SessionId Other = new(Guid.Parse("aaaaaaaa-0000-0000-0000-00000000000b"));
@@ -29,7 +29,7 @@ public sealed class MinistralTranscriptSourceTests
     {
         using TempFolder folder = new();
         string file = folder.Write(Session + ".jsonl", Prompt + "\n" + Reply + "\n{\"role\":\"user\",\"te");
-        MinistralTranscriptSource source = new(folder.Path);
+        OllamaTranscriptSource source = new(folder.Path);
 
         Conversation? conversation = await source.ReadAsync(Session);
 
@@ -59,7 +59,7 @@ public sealed class MinistralTranscriptSourceTests
         using TempFolder folder = new();
         string file = folder.Write(Session + ".jsonl", Prompt + "\n");
         string draft = folder.Write(Session + ".partial.json", """{"text":"Le CH a","at":"2026-12-10T15:00:00.000+00:00"}""");
-        MinistralTranscriptSource source = new(folder.Path);
+        OllamaTranscriptSource source = new(folder.Path);
 
         Conversation? writing = await source.ReadRecentAsync(Session);
 
@@ -79,7 +79,7 @@ public sealed class MinistralTranscriptSourceTests
     {
         using TempFolder folder = new();
         string file = folder.Write(Session + ".jsonl", Prompt + "\n" + Reply + "\n");
-        MinistralTranscriptSource source = new(folder.Path);
+        OllamaTranscriptSource source = new(folder.Path);
         Assert.Equal(3, (await source.ReadAsync(Session))!.Entries.Count);
 
         File.WriteAllText(file, """{"role":"user","text":"Nouveau"}""" + "\n");
@@ -88,7 +88,7 @@ public sealed class MinistralTranscriptSourceTests
         Assert.Null(await source.ReadAsync(Other));
     }
 
-    /// <summary>A Ministral tab's session reads ollama-connector's file, any other Claude Code's transcripts.</summary>
+    /// <summary>An Ollama tab's session reads ollama-connector's file, any other Claude Code's transcripts.</summary>
     [Fact]
     public async Task Reads_each_session_where_its_tab_keeps_it()
     {
@@ -96,11 +96,11 @@ public sealed class MinistralTranscriptSourceTests
         folder.Write("ministral/" + Session + ".jsonl", Prompt + "\n");
         folder.Write("ministral/" + Other + ".jsonl", Prompt + "\n");
         SessionKinds kinds = new();
-        kinds.Track([new ConversationTab(new TabId(Guid.NewGuid()), "Ministral", "/m", Session, new WindowId(Guid.NewGuid()), 1, null, TabKind.Ministral)]);
+        kinds.Track([new ConversationTab(new TabId(Guid.NewGuid()), "Ollama", "/m", Session, new WindowId(Guid.NewGuid()), 1, null, TabKind.Ollama)]);
         TabKindTranscriptSource source = new(
             kinds,
             new JsonlTranscriptSource(Path.Combine(folder.Path, "projects")),
-            new Dictionary<TabKind, ITranscriptSource> { [TabKind.Ministral] = new MinistralTranscriptSource(Path.Combine(folder.Path, "ministral")) });
+            new Dictionary<TabKind, ITranscriptSource> { [TabKind.Ollama] = new OllamaTranscriptSource(Path.Combine(folder.Path, "ministral")) });
 
         Assert.Equal("Bonjour", ((UserPrompt)(await source.ReadRecentAsync(Session))!.Entries.Single()).Text);
         Assert.Null(await source.ReadAsync(Other));

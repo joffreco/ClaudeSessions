@@ -53,10 +53,10 @@ public sealed class AppSettingsTests
     [Fact]
     public void Gives_each_kind_of_tab_its_launcher()
     {
-        AppSettings settings = new() { LauncherPath = "/bin/claude-tab", MinistralLauncherPath = "/bin/connector" };
+        AppSettings settings = new() { LauncherPath = "/bin/claude-tab", OllamaLauncherPath = "/bin/connector" };
 
         Assert.Equal("/bin/claude-tab", settings.LauncherFor(TabKind.Claude));
-        Assert.Equal("/bin/connector", settings.LauncherFor(TabKind.Ministral));
+        Assert.Equal("/bin/connector", settings.LauncherFor(TabKind.Ollama));
     }
 
     /// <summary>The local model's tabs all run in its folder; Claude Code's run where each tab is opened.</summary>
@@ -65,7 +65,7 @@ public sealed class AppSettingsTests
     {
         AppSettings settings = new() { WslHome = "/home/someone/" };
 
-        Assert.Equal("/home/someone/ministral", settings.FixedCwdFor(TabKind.Ministral));
+        Assert.Equal("/home/someone/ministral", settings.FixedCwdFor(TabKind.Ollama));
         Assert.Null(settings.FixedCwdFor(TabKind.Claude));
     }
 

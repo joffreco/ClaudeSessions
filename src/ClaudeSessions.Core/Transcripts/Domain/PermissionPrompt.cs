@@ -16,7 +16,7 @@ namespace ClaudeSessions.Core.Transcripts.Domain;
 public sealed record PermissionPrompt(
     string Id,
     string ToolName,
-    IReadOnlyList<ClaudeQuestion> Questions,
+    IReadOnlyList<PromptQuestion> Questions,
     string? Plan,
     string Summary,
     string Details,
@@ -35,12 +35,12 @@ public sealed record PermissionPrompt(
     public bool IsPlan => ToolName == PlanTool;
 }
 
-/// <summary>A question of Claude, with its choices.</summary>
+/// <summary>A question the tab's program asks the user, with its choices.</summary>
 /// <param name="Question">The question.</param>
 /// <param name="Header">Its short label.</param>
 /// <param name="Options">The choices offered.</param>
 /// <param name="MultiSelect">True when several choices may be ticked.</param>
-public sealed record ClaudeQuestion(string Question, string Header, IReadOnlyList<QuestionOption> Options, bool MultiSelect);
+public sealed record PromptQuestion(string Question, string Header, IReadOnlyList<QuestionOption> Options, bool MultiSelect);
 
 /// <summary>A choice of a question.</summary>
 /// <param name="Label">The choice.</param>

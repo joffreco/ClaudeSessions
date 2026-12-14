@@ -18,7 +18,7 @@ namespace ClaudeSessions.Adapters.OllamaConnector;
 /// again from its start. While the model answers, the text written so far is in &lt;session&gt;.partial.json
 /// ({"text","at"}), shown as a reply that does not end its turn yet. A tab chatting with the local model has no subagent.
 /// </summary>
-public sealed class MinistralTranscriptSource : ITranscriptSource
+public sealed class OllamaTranscriptSource : ITranscriptSource
 {
     // Most bytes read at once, under the bridge's limit.
     private const int ChunkBytes = 1024 * 1024;
@@ -36,7 +36,7 @@ public sealed class MinistralTranscriptSource : ITranscriptSource
     /// <summary>Creates the source.</summary>
     /// <param name="directory">The folder of the conversations.</param>
     /// <param name="files">Where they are read; the files of this computer by default.</param>
-    public MinistralTranscriptSource(string directory, IFileAccess? files = null)
+    public OllamaTranscriptSource(string directory, IFileAccess? files = null)
     {
         _directory = directory;
         _files = files ?? LocalFileAccess.Instance;
@@ -58,7 +58,7 @@ public sealed class MinistralTranscriptSource : ITranscriptSource
     /// <remarks>The only agent is the thread, what the model did for each message, kept in &lt;session&gt;.detail.jsonl.</remarks>
     public Task<Conversation?> ReadAgentAsync(SessionId session, string agentId)
     {
-        return agentId == TabKindTraits.Ministral.ThreadAgentId ? Task.Run(() => Read(session, ".detail.jsonl", ThreadEntriesOf, withDraft: false)) : Task.FromResult<Conversation?>(null);
+        return agentId == TabKindTraits.Ollama.ThreadAgentId ? Task.Run(() => Read(session, ".detail.jsonl", ThreadEntriesOf, withDraft: false)) : Task.FromResult<Conversation?>(null);
     }
 
     /// <inheritdoc />

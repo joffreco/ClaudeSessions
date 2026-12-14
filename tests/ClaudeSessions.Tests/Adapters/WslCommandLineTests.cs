@@ -25,11 +25,11 @@ public sealed class WslCommandLineTests
 
     /// <summary>A tab that chats with the local model runs ollama-connector, with the same arguments.</summary>
     [Fact]
-    public void Runs_ollama_connector_for_a_ministral_tab()
+    public void Runs_ollama_connector_for_an_ollama_tab()
     {
         WslCommandLine builder = new(new AppSettings { Distro = "Debian" });
 
-        string commandLine = builder.Build(new TabLaunchRequest(Tab, Session, "/home/joff/ministral", TabKind.Ministral));
+        string commandLine = builder.Build(new TabLaunchRequest(Tab, Session, "/home/joff/ministral", TabKind.Ollama));
 
         Assert.Equal("wsl.exe -d Debian --cd /home/joff/ministral -e /home/joff/.local/bin/ollama-connector 11111111-2222-3333-4444-555555555555 aaaaaaaa-0000-0000-0000-000000000001", commandLine);
     }

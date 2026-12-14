@@ -24,7 +24,7 @@ public sealed class SessionScreenReaderTests
     public void Picks_the_reader_after_the_kind()
     {
         Assert.Same(ClaudeCodeScreenReader.Instance, SessionScreenReaders.Of(TabKind.Claude));
-        Assert.Same(PlainScreenReader.Instance, SessionScreenReaders.Of(TabKind.Ministral));
+        Assert.Same(PlainScreenReader.Instance, SessionScreenReaders.Of(TabKind.Ollama));
     }
 
     /// <summary>Claude Code's reader finds its field, its plan dialog and its rewind menu.</summary>
@@ -49,7 +49,7 @@ public sealed class SessionScreenReaderTests
     [Fact]
     public void Reads_nothing_on_a_screen_it_does_not_know()
     {
-        ISessionScreenReader reader = SessionScreenReaders.Of(TabKind.Ministral);
+        ISessionScreenReader reader = SessionScreenReaders.Of(TabKind.Ollama);
         TerminalScreen screen = new(40, 6);
         screen.Feed(Field);
 

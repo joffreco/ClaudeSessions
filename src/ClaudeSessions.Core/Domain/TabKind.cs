@@ -7,5 +7,5 @@ public enum TabKind
     Claude,
 
     /// <summary>A chat with the local model (ollama-connector, ollama-local repo).</summary>
-    Ministral,
+    Ollama,
 }

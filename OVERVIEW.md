@@ -31,6 +31,7 @@
 - Closed tabs: the 10 last closed tabs are kept; Ctrl+Shift+R reopens the last one (README.md)
 - Shortcuts: new tab, new tab in chosen folder, close, reopen, new window, next/previous tab, copy/paste, zoom (README.md, src/ClaudeSessions.Windows/Hosting/KeyboardRouter.cs)
 - Sync: hook records read every 30 s and on window close or quit, waiting at most 2 s (README.md, src/ClaudeSessions.Core/Application/SessionSynchronizer.cs)
+- Local model tabs: Ollama (ex-Ministral) tab is a terminal here, a conversation in Conversations; Fil button shows the thread, <session>.detail.jsonl (uncommitted) (README.md, OllamaConnector/)
 - Colors: Conversations' palette names each color in words (white, yellow…); Sessions draws no Markdown, Claude Code colors its terminals (src/ClaudeSessions.Conversations.Ui/Palette.cs)
 
 ## Data

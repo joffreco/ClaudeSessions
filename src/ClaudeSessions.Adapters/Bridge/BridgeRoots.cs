@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace ClaudeSessions.Adapters.Bridge;
 
 /// <summary>
@@ -9,8 +11,8 @@ namespace ClaudeSessions.Adapters.Bridge;
 /// <param name="SessionRecords">The folder where the hook records the session of each tab.</param>
 /// <param name="Workspace">ClaudeSessions' workspace.json, listing the windows and their tabs.</param>
 /// <param name="TabStates">ClaudeSessions' tab-states.json, the state of each tab as it paints it.</param>
-/// <param name="Ministral">
+/// <param name="Ollama">
 /// The ~/ministral/.conversations folder, holding the conversations of the tabs that chat with the local model;
-/// null from a bridge older than those tabs.
+/// null from a bridge older than those tabs. Sent under its former name, which the devices already read.
 /// </param>
-public sealed record BridgeRoots(string Projects, string StatusLines, string SessionRecords, string Workspace, string TabStates, string? Ministral = null);
+public sealed record BridgeRoots(string Projects, string StatusLines, string SessionRecords, string Workspace, string TabStates, [property: JsonPropertyName("Ministral")] string? Ollama = null);

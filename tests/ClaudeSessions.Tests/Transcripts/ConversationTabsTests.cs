@@ -99,7 +99,7 @@ public sealed class ConversationTabsTests
         Assert.Equal([Session(SessionB), Session(SessionC)], [read[0].Session, read[1].Session]);
     }
 
-    /// <summary>A tab marked ministral reads as one; an unknown kind reads as Claude's.</summary>
+    /// <summary>A tab marked ministral, the former name, reads as an Ollama tab; an unknown kind reads as Claude's.</summary>
     [Fact]
     public void Reads_the_kind_of_each_tab()
     {
@@ -116,10 +116,10 @@ public sealed class ConversationTabsTests
         IReadOnlyList<ConversationTab>? tabs = new WorkspaceConversationTabSource(file).Read();
 
         Assert.NotNull(tabs);
-        Assert.Equal([TabKind.Ministral, TabKind.Claude, TabKind.Claude], [tabs[0].Kind, tabs[1].Kind, tabs[2].Kind]);
+        Assert.Equal([TabKind.Ollama, TabKind.Claude, TabKind.Claude], [tabs[0].Kind, tabs[1].Kind, tabs[2].Kind]);
     }
 
-    /// <summary>A Ministral tab keeps its session without asking the hook, and each session's kind is told to the transcripts.</summary>
+    /// <summary>An Ollama tab keeps its session without asking the hook, and each session's kind is told to the transcripts.</summary>
     [Fact]
     public async Task Tracks_the_kind_of_each_tabs_session()
     {
@@ -129,7 +129,7 @@ public sealed class ConversationTabsTests
         SessionKinds kinds = new();
         ConversationTabs tabs = new(
             new StubTabSource([
-                new ConversationTab(Tab(TabA), "Ministral", "/m", Session(SessionA), WindowOf(Window1), 1, null, TabKind.Ministral),
+                new ConversationTab(Tab(TabA), "Ollama", "/m", Session(SessionA), WindowOf(Window1), 1, null, TabKind.Ollama),
                 new ConversationTab(Tab(TabC), "c", "/c", Session(SessionC), WindowOf(Window1), 1, null)]),
             sessions,
             kinds);
@@ -138,7 +138,7 @@ public sealed class ConversationTabsTests
 
         Assert.NotNull(read);
         Assert.Equal(Session(SessionA), read[0].Session);
-        Assert.Equal(TabKind.Ministral, kinds.Of(Session(SessionA)));
+        Assert.Equal(TabKind.Ollama, kinds.Of(Session(SessionA)));
         Assert.Equal(TabKind.Claude, kinds.Of(Session(SessionC)));
         Assert.Equal(TabKind.Claude, kinds.Of(Session(SessionB)));
     }

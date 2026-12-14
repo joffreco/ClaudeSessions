@@ -593,8 +593,9 @@ public sealed class MainView : UserControl
         flyout.Items.Clear();
         flyout.Items.Add(MenuEntry("Nouvel onglet", tab is not null, () => _ = RunWindowCommandAsync(services => services.Commands.OpenTabAsync(tab!.WindowId))));
         flyout.Items.Add(MenuEntry("Nouvelle fenêtre", true, () => _ = RunWindowCommandAsync(services => services.Commands.OpenWindowAsync())));
-        flyout.Items.Add(MenuEntry("Nouvel onglet Ministral", tab is not null, () => _ = RunWindowCommandAsync(services => services.Commands.OpenTabAsync(tab!.WindowId, TabKind.Ministral))));
-        flyout.Items.Add(MenuEntry("Nouvelle fenêtre Ministral", true, () => _ = RunWindowCommandAsync(services => services.Commands.OpenWindowAsync(TabKind.Ministral))));
+        string ollama = TabKindTraits.Ollama.ProgramName;
+        flyout.Items.Add(MenuEntry("Nouvel onglet " + ollama, tab is not null, () => _ = RunWindowCommandAsync(services => services.Commands.OpenTabAsync(tab!.WindowId, TabKind.Ollama))));
+        flyout.Items.Add(MenuEntry("Nouvelle fenêtre " + ollama, true, () => _ = RunWindowCommandAsync(services => services.Commands.OpenWindowAsync(TabKind.Ollama))));
         flyout.Items.Add(new Separator());
         flyout.Items.Add(MenuEntry("Afficher le terminal", tab is not null, () => _ = OpenTerminalAsync()));
         flyout.Items.Add(MenuEntry("Écrire à la session", tab is not null, () =>
@@ -1534,6 +1535,7 @@ public sealed class MainView : UserControl
         _cardPrompt = prompt;
         _promptCard.Content = prompt is null ? null : PromptCard.Create(
             prompt,
+            ShownTraits.ProgramName,
             answer => _ = AnswerPromptAsync(answer),
             autoMode => _ = ApprovePlanAsync(autoMode),
             complaint => _status.Text = complaint);

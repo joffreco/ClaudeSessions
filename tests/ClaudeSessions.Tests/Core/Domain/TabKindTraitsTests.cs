@@ -13,6 +13,7 @@ public sealed class TabKindTraitsTests
         TabKindTraits traits = TabKindTraits.Of(TabKind.Claude);
 
         Assert.Same(TabKindTraits.Claude, traits);
+        Assert.Equal("Claude", traits.ProgramName);
         Assert.True(traits.SessionRecordedByHook);
         Assert.True(traits.CanBeOutdated);
         Assert.False(traits.StopsWithInterrupt);
@@ -26,9 +27,10 @@ public sealed class TabKindTraitsTests
     [Fact]
     public void The_local_model_chat_has_its_own_traits()
     {
-        TabKindTraits traits = TabKindTraits.Of(TabKind.Ministral);
+        TabKindTraits traits = TabKindTraits.Of(TabKind.Ollama);
 
-        Assert.Same(TabKindTraits.Ministral, traits);
+        Assert.Same(TabKindTraits.Ollama, traits);
+        Assert.Equal("Ollama", traits.ProgramName);
         Assert.False(traits.SessionRecordedByHook);
         Assert.False(traits.CanBeOutdated);
         Assert.True(traits.StopsWithInterrupt);

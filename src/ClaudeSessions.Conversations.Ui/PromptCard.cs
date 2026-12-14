@@ -21,13 +21,14 @@ internal static class PromptCard
 
     /// <summary>Draws a dialog.</summary>
     /// <param name="prompt">The dialog.</param>
-    /// <param name="answer">Sends an answer to Claude Code.</param>
+    /// <param name="asker">The name of the program asking, as the card speaks of it.</param>
+    /// <param name="answer">Sends an answer to the program.</param>
     /// <param name="approvePlan">Approves a plan, in auto mode when true.</param>
     /// <param name="complain">Says what is missing, under the field.</param>
     /// <returns>The card.</returns>
-    public static Border Create(PermissionPrompt prompt, Action<PermissionAnswer> answer, Action<bool> approvePlan, Action<string> complain)
+    public static Border Create(PermissionPrompt prompt, string asker, Action<PermissionAnswer> answer, Action<bool> approvePlan, Action<string> complain)
     {
-        StackPanel content = prompt.IsQuestion ? Questions(prompt, answer, complain)
+        StackPanel content = prompt.IsQuestion ? Questions(prompt, asker, answer, complain)
             : prompt.IsPlan ? Plan(prompt, answer, approvePlan, complain)
             : Permission(prompt, answer);
         return new Border
@@ -41,14 +42,14 @@ internal static class PromptCard
     }
 
     // Each question with its choices, as radio buttons or boxes to tick, and « Autre » with a field for free text.
-    private static StackPanel Questions(PermissionPrompt prompt, Action<PermissionAnswer> answer, Action<string> complain)
+    private static StackPanel Questions(PermissionPrompt prompt, string asker, Action<PermissionAnswer> answer, Action<string> complain)
     {
         StackPanel panel = new();
-        panel.Children.Add(Title("Claude te pose " + (prompt.Questions.Count > 1 ? "des questions" : "une question")));
+        panel.Children.Add(Title(asker + " te pose " + (prompt.Questions.Count > 1 ? "des questions" : "une question")));
         List<Func<string?>> readers = [];
         for (int index = 0; index < prompt.Questions.Count; index++)
         {
-            ClaudeQuestion question = prompt.Questions[index];
+            PromptQuestion question = prompt.Questions[index];
             if (question.Header.Length > 0)
             {
                 panel.Children.Add(Secondary(question.Header, new Thickness(0, 10, 0, 0)));

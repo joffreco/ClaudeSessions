@@ -14,7 +14,9 @@ namespace ClaudeSessions.Core.Domain;
 /// conversation (the Fil); null when it keeps none.
 /// </param>
 /// <param name="CanRefuseFilledField">The program can refuse a prompt because its field holds text, which Conversations then offers to clear.</param>
+/// <param name="ProgramName">The name the app gives the program when it speaks of it, such as the one asking a question.</param>
 public sealed record TabKindTraits(
+    string ProgramName,
     bool SessionRecordedByHook,
     bool CanBeOutdated,
     bool StopsWithInterrupt,
@@ -28,6 +30,7 @@ public sealed record TabKindTraits(
 
     /// <summary>Claude Code.</summary>
     public static readonly TabKindTraits Claude = new(
+        ProgramName: "Claude",
         SessionRecordedByHook: true,
         CanBeOutdated: true,
         StopsWithInterrupt: false,
@@ -37,7 +40,8 @@ public sealed record TabKindTraits(
         CanRefuseFilledField: true);
 
     /// <summary>A chat with the local model through ollama-connector.</summary>
-    public static readonly TabKindTraits Ministral = new(
+    public static readonly TabKindTraits Ollama = new(
+        ProgramName: "Ollama",
         SessionRecordedByHook: false,
         CanBeOutdated: false,
         StopsWithInterrupt: true,
@@ -51,6 +55,6 @@ public sealed record TabKindTraits(
     /// <returns>Its capabilities.</returns>
     public static TabKindTraits Of(TabKind kind)
     {
-        return kind == TabKind.Ministral ? Ministral : Claude;
+        return kind == TabKind.Ollama ? Ollama : Claude;
     }
 }

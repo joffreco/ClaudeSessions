@@ -109,7 +109,7 @@ internal static class Program
             return WslRoots();
         }
         AppSettings settings = AppSettingsFile.Load(AppPaths.SettingsFile, WslDefaultDistribution.Read());
-        return new BridgeRoots(settings.ProjectsDirectory, settings.StatusLinesDirectory, AppPaths.SessionRecordsFolder, AppPaths.WorkspaceFile, AppPaths.TabStatesFile, settings.MinistralChatsDirectory);
+        return new BridgeRoots(settings.ProjectsDirectory, settings.StatusLinesDirectory, AppPaths.SessionRecordsFolder, AppPaths.WorkspaceFile, AppPaths.TabStatesFile, settings.OllamaChatsDirectory);
     }
 
     // The WSL files of the sessions, and the workspace that ClaudeSessions keeps for the Windows user.

@@ -15,7 +15,7 @@ public sealed record TabDocument
     /// <summary>Last title the session gave the tab, if any.</summary>
     public string? Title { get; init; }
 
-    /// <summary>What the tab runs: <c>ministral</c> for the chat with the local model; absent for a Claude Code session.</summary>
+    /// <summary>What the tab runs: <c>ministral</c> (its former name) for the chat with the local model through Ollama; absent for a Claude Code session.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Kind { get; init; }
 }

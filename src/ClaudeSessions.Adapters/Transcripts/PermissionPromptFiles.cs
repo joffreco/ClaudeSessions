@@ -152,13 +152,13 @@ public sealed class PermissionPromptFiles : IPermissionPrompts, IPermissionAnswe
         }
     }
 
-    private static List<ClaudeQuestion> QuestionsOf(JsonObject input)
+    private static List<PromptQuestion> QuestionsOf(JsonObject input)
     {
         if (input["questions"] is not JsonArray questions)
         {
             return [];
         }
-        return [.. questions.OfType<JsonObject>().Select(question => new ClaudeQuestion(
+        return [.. questions.OfType<JsonObject>().Select(question => new PromptQuestion(
             Text(question, "question"),
             Text(question, "header"),
             [.. (question["options"] as JsonArray ?? []).OfType<JsonObject>().Select(option => new QuestionOption(Text(option, "label"), Text(option, "description")))],

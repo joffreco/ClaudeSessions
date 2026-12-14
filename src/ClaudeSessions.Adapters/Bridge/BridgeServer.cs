@@ -274,7 +274,7 @@ public sealed class BridgeServer : IDisposable
     private bool IsReadable(string path)
     {
         return SamePath(path, _roots.Workspace) || SamePath(path, _roots.TabStates) || IsUnder(path, _roots.Projects) || IsUnder(path, _roots.StatusLines) || IsUnder(path, _roots.SessionRecords)
-            || (_roots.Ministral is string ministral && IsUnder(path, ministral));
+            || (_roots.Ollama is string ollama && IsUnder(path, ollama));
     }
 
     private static StringComparison PathComparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;

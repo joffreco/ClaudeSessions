@@ -23,6 +23,19 @@ public sealed class AppSettingsFileTests
         Assert.Equal("/home/joff/Sources", settings.DefaultCwd);
     }
 
+    /// <summary>The launcher of the Ollama tabs is still read under its former name.</summary>
+    [Fact]
+    public void Reads_the_ollama_launcher_under_its_former_name()
+    {
+        using TempFolder folder = new();
+        string path = folder.File("settings.json");
+        File.WriteAllText(path, """{ "ministralLauncherPath": "/bin/connector" }""");
+
+        AppSettings settings = AppSettingsFile.Load(path, "Debian");
+
+        Assert.Equal("/bin/connector", settings.OllamaLauncherPath);
+    }
+
     /// <summary>A file that names no distribution uses the default distribution of WSL.</summary>
     [Fact]
     public void Uses_the_default_distribution_when_the_file_names_none()

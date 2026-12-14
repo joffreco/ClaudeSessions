@@ -73,19 +73,29 @@ public sealed class BridgeTests : IDisposable
         Assert.Null(files.Read(Path.Combine(_roots.StatusLines, "absent.txt"), 0, 100));
     }
 
-    /// <summary>The device reads the conversations of the Ministral tabs, and nothing else of their workspace.</summary>
+    /// <summary>The device reads the conversations of the Ollama tabs, and nothing else of their workspace.</summary>
     [Fact]
-    public async Task Reads_the_ministral_conversations_only()
+    public async Task Reads_the_ollama_conversations_only()
     {
         _home.Write($"ministral/.conversations/{Session}.jsonl", "{\"role\":\"user\",\"text\":\"Bonjour\"}\n");
         string notes = _home.Write("ministral/notes.md", "privé");
         using BridgeConnection connection = Connect();
         BridgeRoots roots = await connection.HelloAsync();
 
-        Conversation? conversation = await new MinistralTranscriptSource(roots.Ministral!, new RemoteFileAccess(connection)).ReadAsync(Session);
+        Conversation? conversation = await new OllamaTranscriptSource(roots.Ollama!, new RemoteFileAccess(connection)).ReadAsync(Session);
 
         Assert.Equal("Bonjour", Assert.IsType<UserPrompt>(Assert.Single(conversation!.Entries)).Text);
         Assert.Throws<IOException>(() => new RemoteFileAccess(connection).Read(notes, 0, 100));
+    }
+
+    /// <summary>The folder of the Ollama conversations goes under its former name, which devices already installed read.</summary>
+    [Fact]
+    public void Sends_the_ollama_folder_under_its_former_name()
+    {
+        string json = JsonSerializer.Serialize(_roots);
+
+        Assert.Contains("\"Ministral\":", json, StringComparison.Ordinal);
+        Assert.Equal(_roots.Ollama, JsonSerializer.Deserialize<BridgeRoots>(json)!.Ollama);
     }
 
     /// <summary>The device reads the tab states ClaudeSessions published, as Conversations reads them locally.</summary>

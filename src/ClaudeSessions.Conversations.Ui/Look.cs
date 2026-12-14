@@ -29,9 +29,6 @@ internal static class Look
     /// <summary>The class of a shape standing for content being read (<see cref="EntryView.Skeleton"/>).</summary>
     public const string Skeleton = "skeleton";
 
-    /// <summary>The class of a <see cref="Spinner"/>, turning once a second.</summary>
-    public const string Spin = "spin";
-
     /// <summary>The class of an entry that has just come in the conversation, which fades in once.</summary>
     public const string Arriving = "arriving";
 
@@ -115,22 +112,6 @@ internal static class Look
         styles.Add(new Style(x => x.OfType<MenuFlyoutPresenter>())
         {
             Setters = { new Setter(MenuFlyoutPresenter.CornerRadiusProperty, new CornerRadius(RadiusMedium)) },
-        });
-        styles.Add(new Style(x => x.OfType<Spinner>().Class(Spin))
-        {
-            Animations =
-            {
-                new Animation
-                {
-                    Duration = TimeSpan.FromSeconds(1),
-                    IterationCount = IterationCount.Infinite,
-                    Children =
-                    {
-                        new KeyFrame { Cue = new Cue(0), Setters = { new Setter(RotateTransform.AngleProperty, 0d) } },
-                        new KeyFrame { Cue = new Cue(1), Setters = { new Setter(RotateTransform.AngleProperty, 360d) } },
-                    },
-                },
-            },
         });
         // The shapes standing for a conversation being read pulse slowly; the animation ends with the control.
         styles.Add(new Style(x => x.OfType<Border>().Class(Skeleton))

@@ -8,13 +8,18 @@ public sealed class SessionTab
     /// <param name="cwd">WSL working directory of the session.</param>
     /// <param name="sessionId">Claude Code session the tab runs.</param>
     /// <param name="title">Last title the session gave the tab, if any.</param>
-    public SessionTab(TabId id, string cwd, SessionId sessionId, string? title)
+    /// <param name="kind">What the tab runs; a Claude Code session by default.</param>
+    public SessionTab(TabId id, string cwd, SessionId sessionId, string? title, TabKind kind = TabKind.Claude)
     {
         Id = id;
         Cwd = cwd;
         SessionId = sessionId;
         Title = title;
+        Kind = kind;
     }
+
+    /// <summary>What the tab runs: a Claude Code session, or the chat with the local model.</summary>
+    public TabKind Kind { get; }
 
     /// <summary>Identifier of the tab.</summary>
     public TabId Id { get; }

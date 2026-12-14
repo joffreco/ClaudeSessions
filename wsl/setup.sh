@@ -1,6 +1,6 @@
 #!/bin/bash
 # Set up the WSL side of ClaudeSessions: link the tab launcher, the activity probe and the consigne
-# command into ~/.local/bin,
+# command into ~/.local/bin (ollama-connector, the local model's chat, comes from ~/Projets/ollama-local),
 # link the hook into ~/.claude/hooks and every skill of skill/ into ~/.claude/skills, create
 # ~/.claude/consignes, and register the hook for SessionStart, PermissionRequest and the PreToolUse of
 # AskUserQuestion and ExitPlanMode in ~/.claude/settings.json

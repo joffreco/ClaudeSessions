@@ -105,6 +105,7 @@ public sealed class MainView : UserControl
     private readonly Grid _chatArea = new() { RowDefinitions = new RowDefinitions("0,0,*") };
     private readonly GridSplitter _consignesSplitter = new() { Height = 5, ResizeDirection = GridResizeDirection.Rows, IsVisible = false };
     private readonly Button _consignesButton = new() { Content = "Consignes", IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button _threadButton = new() { Content = "Fil", IsVisible = false, VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 0, 6, 0) };
     private ConsignesPanel? _consignesPanel;
     private readonly Dictionary<TabId, TabConsignes> _openConsignes = [];
     private IReadOnlyList<Core.Consignes.Domain.Consigne> _consignes = [];
@@ -439,7 +440,7 @@ public sealed class MainView : UserControl
         StackPanel titles = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Look.Space1, 0, Look.Space2, 0) };
         titles.Children.Add(_title);
         titles.Children.Add(_subtitle.Paint(TextBlock.ForegroundProperty, Palette.Secondary));
-        Grid header = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto,Auto"), Margin = new Thickness(Look.Space1, Look.Space1, Look.Space1, Look.Space1) };
+        Grid header = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto,Auto,Auto"), Margin = new Thickness(Look.Space1, Look.Space1, Look.Space1, Look.Space1) };
         header.Children.Add(_back);
         Grid.SetColumn(titles, 1);
         header.Children.Add(titles);
@@ -449,10 +450,14 @@ public sealed class MainView : UserControl
         _consignesButton.Click += (_, _) => ToggleConsignes();
         Grid.SetColumn(_consignesButton, 2);
         header.Children.Add(_consignesButton);
-        Grid.SetColumn(terminal, 3);
+        ToolTip.SetTip(_threadButton, "Fil : ce que le modèle a fait en arrière-plan (réflexion, outils, requêtes exactes)");
+        _threadButton.Click += (_, _) => ToggleThread();
+        Grid.SetColumn(_threadButton, 3);
+        header.Children.Add(_threadButton);
+        Grid.SetColumn(terminal, 4);
         header.Children.Add(terminal);
         Button menu = MenuButton();
-        Grid.SetColumn(menu, 4);
+        Grid.SetColumn(menu, 5);
         header.Children.Add(menu);
         Border bar = new Border { Child = header, BorderThickness = new Thickness(0, 0, 0, 1) }.Paint(Border.BorderBrushProperty, Palette.Stroke);
         if (Look.IsDesktop)
@@ -473,7 +478,7 @@ public sealed class MainView : UserControl
             ToolTip.SetTip(folder, "Ouvre le dossier de l'onglet dans l'Explorateur");
             folder.Click += (_, _) => OpenTabFolder();
             _folderButton = folder;
-            Grid.SetColumn(folder, 4);
+            Grid.SetColumn(folder, 5);
             header.Children.Add(folder);
             bar.BorderThickness = new Thickness(0);
         }
@@ -588,6 +593,8 @@ public sealed class MainView : UserControl
         flyout.Items.Clear();
         flyout.Items.Add(MenuEntry("Nouvel onglet", tab is not null, () => _ = RunWindowCommandAsync(services => services.Commands.OpenTabAsync(tab!.WindowId))));
         flyout.Items.Add(MenuEntry("Nouvelle fenêtre", true, () => _ = RunWindowCommandAsync(services => services.Commands.OpenWindowAsync())));
+        flyout.Items.Add(MenuEntry("Nouvel onglet Ministral", tab is not null, () => _ = RunWindowCommandAsync(services => services.Commands.OpenTabAsync(tab!.WindowId, TabKind.Ministral))));
+        flyout.Items.Add(MenuEntry("Nouvelle fenêtre Ministral", true, () => _ = RunWindowCommandAsync(services => services.Commands.OpenWindowAsync(TabKind.Ministral))));
         flyout.Items.Add(new Separator());
         flyout.Items.Add(MenuEntry("Afficher le terminal", tab is not null, () => _ = OpenTerminalAsync()));
         flyout.Items.Add(MenuEntry("Écrire à la session", tab is not null, () =>
@@ -596,7 +603,6 @@ public sealed class MainView : UserControl
             _prompt.Focus();
         }));
         flyout.Items.Add(MenuEntry("Aller à un onglet…", true, ShowTabList));
-        flyout.Items.Add(MenuEntry(Wording.ModelChat, _services?.ModelChat is not null, OpenModelChat));
         flyout.Items.Add(new Separator());
         if (OperatingSystem.IsWindows())
         {
@@ -1574,6 +1580,9 @@ public sealed class MainView : UserControl
         };
     }
 
+    // Whether the tab shown chats with the local model rather than running Claude Code.
+    private bool IsMinistralShown => _selected is TabId shown && _current.TryGetValue(shown, out ConversationTab? tab) && tab.Kind == TabKind.Ministral;
+
     private async Task SelectAsync(TabId tabId)
     {
         if (_selected is TabId previous)
@@ -1605,6 +1614,9 @@ public sealed class MainView : UserControl
         _agentPanel?.Close();
         _stop.IsVisible = false;
         _clearField.IsVisible = false;
+        // The quick actions are Claude Code's commands, which the local model's chat does not know.
+        _quick.IsVisible = !IsMinistralShown;
+        _threadButton.IsVisible = IsMinistralShown;
         _compaction = null;
         _shownCompacting = false;
         _shownAwaits = false;
@@ -1716,17 +1728,27 @@ public sealed class MainView : UserControl
         _ = handle.Closed.ContinueWith(_ => Dispatcher.UIThread.Post(() => _agentPanel = null), TaskScheduler.Default);
     }
 
-    // Shows the free chat with the local model over the view, in the same place as a subagent's conversation, so that
-    // Back and the ← button close it the same way.
-    private void OpenModelChat()
+    // Shows the Ministral tab's thread over the view, as a subagent's conversation; a second click goes back.
+    private void ToggleThread()
     {
-        if (_agentPanel is not null || _services?.ModelChat is not Adapters.ModelChat.IModelChat chat)
+        if (_agentPanel is AgentPanelHandle open)
+        {
+            open.Close();
+            return;
+        }
+        if (_selected is not TabId tabId || _services is not ConversationServices services || !_current.TryGetValue(tabId, out ConversationTab? tab))
         {
             return;
         }
-        AgentPanelHandle handle = ModelPanel.Show(_root, chat);
+        SessionId session = tab.Session;
+        AgentPanelHandle handle = AgentPanel.Show(_root, $"Fil · {tab.Title}", () => services.Transcripts.ReadAgentAsync(session, Adapters.Transcripts.MinistralTranscriptSource.ThreadId));
         _agentPanel = handle;
-        _ = handle.Closed.ContinueWith(_ => Dispatcher.UIThread.Post(() => _agentPanel = null), TaskScheduler.Default);
+        _threadButton.FontWeight = FontWeight.SemiBold;
+        _ = handle.Closed.ContinueWith(_ => Dispatcher.UIThread.Post(() =>
+        {
+            _agentPanel = null;
+            _threadButton.FontWeight = FontWeight.Normal;
+        }), TaskScheduler.Default);
     }
 
     // The activity line of the shown tab; a compaction under way, which the transcript does not show, comes first.
@@ -2336,7 +2358,7 @@ public sealed class MainView : UserControl
         {
             return;
         }
-        if (text is "/rewind" or "/checkpoint" && _images.Count == 0)
+        if (text is "/rewind" or "/checkpoint" && _images.Count == 0 && !IsMinistralShown)
         {
             _prompt.Text = "";
             await RewindAsync(null).ConfigureAwait(true);
@@ -2364,7 +2386,7 @@ public sealed class MainView : UserControl
             int entriesAtSend = _shownEntries;
             PromptOutcome outcome = await services.Commands.SendPromptAsync(tabId, text).ConfigureAwait(true);
             _status.Text = Wording.Sent(outcome);
-            _clearField.IsVisible = outcome is PromptOutcome.FieldNotEmpty or PromptOutcome.NotSubmitted;
+            _clearField.IsVisible = (outcome is PromptOutcome.FieldNotEmpty or PromptOutcome.NotSubmitted) && !IsMinistralShown;
             if (outcome is PromptOutcome.Sent or PromptOutcome.SentToMenu)
             {
                 _prompt.Text = "";
@@ -2714,7 +2736,12 @@ public sealed class MainView : UserControl
             }
         };
         // Under the bubble, against its right edge, as the bubble itself sits.
-        MenuFlyout menu = new() { Items = { rewind, copy }, Placement = PlacementMode.BottomEdgeAlignedRight };
+        MenuFlyout menu = new() { Items = { copy }, Placement = PlacementMode.BottomEdgeAlignedRight };
+        // The local model's chat has no rewind.
+        if (!IsMinistralShown)
+        {
+            menu.Items.Insert(0, rewind);
+        }
         bubble.ContextFlyout = menu;
         if (bubble is Border { Child: Control text })
         {

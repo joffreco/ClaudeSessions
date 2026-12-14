@@ -10,4 +10,5 @@ namespace ClaudeSessions.Core.Transcripts.Domain;
 /// <param name="WindowId">Its window.</param>
 /// <param name="Window">The position of its window among the open ones, from 1.</param>
 /// <param name="WindowName">The name the user gave its window, shown instead of its position; null when it has none.</param>
-public sealed record ConversationTab(TabId Id, string Title, string Cwd, SessionId Session, WindowId WindowId, int Window, string? WindowName);
+/// <param name="Kind">What runs in it.</param>
+public sealed record ConversationTab(TabId Id, string Title, string Cwd, SessionId Session, WindowId WindowId, int Window, string? WindowName, TabKind Kind = TabKind.Claude);

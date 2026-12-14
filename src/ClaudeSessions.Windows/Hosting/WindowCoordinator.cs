@@ -525,6 +525,11 @@ internal sealed class WindowCoordinator : ITabVisibility
     public PromptOutcome SendKey(TabId tabId, SessionKey key)
     {
         SessionWindowView? view = _views.Values.FirstOrDefault(candidate => candidate.Model.FindTab(tabId) is not null);
+        // ollama-connector stops its answer on Ctrl+C; Escape would only reach its next line.
+        if (key == SessionKey.Escape && view?.Model.FindTab(tabId)?.Kind == TabKind.Ministral)
+        {
+            key = SessionKey.Interrupt;
+        }
         return view?.SendKey(tabId, key) ?? PromptOutcome.NoSuchTab;
     }
 
@@ -763,6 +768,32 @@ internal sealed class WindowCoordinator : ITabVisibility
     public void NewWindow()
     {
         Show(_service.NewWindow(_service.DefaultCwd, WindowBounds.Default));
+    }
+
+    /// <summary>Opens a tab that chats with the local model, in its own folder.</summary>
+    /// <param name="view">The window.</param>
+    public void NewMinistralTab(SessionWindowView view)
+    {
+        view.ShowAddedTab(_service.NewTab(view.Model.Id, _settings.MinistralCwd, TabKind.Ministral));
+    }
+
+    /// <summary>Opens a tab that chats with the local model in a window, asked by Conversations.</summary>
+    /// <param name="windowId">The window.</param>
+    /// <returns>Done, or NoSuchWindow when no open window has this id.</returns>
+    public WindowOutcome NewMinistralTab(WindowId windowId)
+    {
+        if (!_views.TryGetValue(windowId, out SessionWindowView? view))
+        {
+            return WindowOutcome.NoSuchWindow;
+        }
+        NewMinistralTab(view);
+        return WindowOutcome.Done;
+    }
+
+    /// <summary>Opens a new window whose tab chats with the local model.</summary>
+    public void NewMinistralWindow()
+    {
+        Show(_service.NewWindow(_settings.MinistralCwd, WindowBounds.Default, TabKind.Ministral));
     }
 
     /// <summary>Selects a tab.</summary>

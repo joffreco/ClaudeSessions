@@ -71,10 +71,11 @@ public sealed class WorkspaceService
     /// <summary>Opens a new window with one new tab.</summary>
     /// <param name="cwd">WSL directory of the tab.</param>
     /// <param name="bounds">Where to place the window.</param>
+    /// <param name="kind">What its tab runs; a Claude Code session by default.</param>
     /// <returns>The new window.</returns>
-    public SessionWindow NewWindow(string cwd, WindowBounds bounds)
+    public SessionWindow NewWindow(string cwd, WindowBounds bounds, TabKind kind = TabKind.Claude)
     {
-        SessionWindow window = CreateWindow(cwd, bounds);
+        SessionWindow window = CreateWindow(cwd, bounds, kind);
         Workspace.AddWindow(window);
         Save();
         return window;
@@ -83,10 +84,11 @@ public sealed class WorkspaceService
     /// <summary>Adds a new tab to a window and selects it.</summary>
     /// <param name="windowId">The window.</param>
     /// <param name="cwd">WSL directory of the new session.</param>
+    /// <param name="kind">What the tab runs; a Claude Code session by default.</param>
     /// <returns>The new tab.</returns>
-    public SessionTab NewTab(WindowId windowId, string cwd)
+    public SessionTab NewTab(WindowId windowId, string cwd, TabKind kind = TabKind.Claude)
     {
-        SessionTab tab = CreateTab(cwd);
+        SessionTab tab = CreateTab(cwd, kind);
         RequireWindow(windowId).AddTab(tab);
         Save();
         return tab;
@@ -278,7 +280,7 @@ public sealed class WorkspaceService
     public TabLaunchRequest LaunchRequestFor(TabId tabId)
     {
         SessionTab tab = RequireTab(tabId);
-        return new TabLaunchRequest(tab.Id, tab.SessionId, tab.Cwd);
+        return new TabLaunchRequest(tab.Id, tab.SessionId, tab.Cwd, tab.Kind);
     }
 
     /// <summary>Follows the session changes (/clear, /resume, fork) the hook recorded for the given tabs.</summary>
@@ -319,15 +321,15 @@ public sealed class WorkspaceService
         _store.Save(Workspace);
     }
 
-    private SessionWindow CreateWindow(string cwd, WindowBounds bounds)
+    private SessionWindow CreateWindow(string cwd, WindowBounds bounds, TabKind kind = TabKind.Claude)
     {
-        SessionTab tab = CreateTab(cwd);
+        SessionTab tab = CreateTab(cwd, kind);
         return new SessionWindow(new WindowId(_ids.NewId()), WindowStatus.Open, bounds, [tab], tab.Id);
     }
 
-    private SessionTab CreateTab(string cwd)
+    private SessionTab CreateTab(string cwd, TabKind kind = TabKind.Claude)
     {
-        return new SessionTab(new TabId(_ids.NewId()), cwd, new SessionId(_ids.NewId()), null);
+        return new SessionTab(new TabId(_ids.NewId()), cwd, new SessionId(_ids.NewId()), null, kind);
     }
 
     private SessionWindow RequireWindow(WindowId windowId)

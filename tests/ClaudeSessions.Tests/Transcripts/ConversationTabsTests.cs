@@ -99,6 +99,49 @@ public sealed class ConversationTabsTests
         Assert.Equal([Session(SessionB), Session(SessionC)], [read[0].Session, read[1].Session]);
     }
 
+    /// <summary>A tab marked ministral reads as one; an unknown kind reads as Claude's.</summary>
+    [Fact]
+    public void Reads_the_kind_of_each_tab()
+    {
+        using TempFolder folder = new();
+        string file = folder.Write("workspace.json", $$"""
+            {"version":1,"windows":[
+              {"id":"{{Window1}}","status":"Open","tabs":[
+                {"id":"{{TabA}}","cwd":"/home/joff/ministral","sessionId":"{{SessionA}}","title":"Ministral","kind":"ministral"},
+                {"id":"{{TabB}}","cwd":"/b","sessionId":"{{SessionB}}","title":"b","kind":"autre"},
+                {"id":"{{TabC}}","cwd":"/c","sessionId":"{{SessionC}}","title":"c"}]}
+            ],"closedTabs":[]}
+            """);
+
+        IReadOnlyList<ConversationTab>? tabs = new WorkspaceConversationTabSource(file).Read();
+
+        Assert.NotNull(tabs);
+        Assert.Equal([TabKind.Ministral, TabKind.Claude, TabKind.Claude], [tabs[0].Kind, tabs[1].Kind, tabs[2].Kind]);
+    }
+
+    /// <summary>A Ministral tab keeps its session without asking the hook, and its session is told to the transcripts.</summary>
+    [Fact]
+    public async Task Tracks_the_sessions_of_the_ministral_tabs()
+    {
+        FakeTabSessionSource sessions = new();
+        sessions.Answer(Tab(TabA), Session(SessionB));
+        sessions.Answer(Tab(TabC), null);
+        MinistralSessions ministral = new();
+        ConversationTabs tabs = new(
+            new StubTabSource([
+                new ConversationTab(Tab(TabA), "Ministral", "/m", Session(SessionA), WindowOf(Window1), 1, null, TabKind.Ministral),
+                new ConversationTab(Tab(TabC), "c", "/c", Session(SessionC), WindowOf(Window1), 1, null)]),
+            sessions,
+            ministral);
+
+        IReadOnlyList<ConversationTab>? read = await tabs.ReadAsync();
+
+        Assert.NotNull(read);
+        Assert.Equal(Session(SessionA), read[0].Session);
+        Assert.True(ministral.Contains(Session(SessionA)));
+        Assert.False(ministral.Contains(Session(SessionC)));
+    }
+
     /// <summary>An unreadable tab list stays unreadable.</summary>
     [Fact]
     public async Task Reads_nothing_when_the_tab_list_is_unreadable()

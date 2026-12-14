@@ -23,6 +23,17 @@ public sealed class WslCommandLineTests
         Assert.Equal("wsl.exe -d Debian --cd /home/joff/Sources -e /home/joff/.local/bin/claude-sessions-tab 11111111-2222-3333-4444-555555555555 aaaaaaaa-0000-0000-0000-000000000001", commandLine);
     }
 
+    /// <summary>A tab that chats with the local model runs ollama-connector, with the same arguments.</summary>
+    [Fact]
+    public void Runs_ollama_connector_for_a_ministral_tab()
+    {
+        WslCommandLine builder = new(new AppSettings { Distro = "Debian" });
+
+        string commandLine = builder.Build(new TabLaunchRequest(Tab, Session, "/home/joff/ministral", TabKind.Ministral));
+
+        Assert.Equal("wsl.exe -d Debian --cd /home/joff/ministral -e /home/joff/.local/bin/ollama-connector 11111111-2222-3333-4444-555555555555 aaaaaaaa-0000-0000-0000-000000000001", commandLine);
+    }
+
     /// <summary>Without a distribution, wsl.exe gets no -d and runs its default distribution.</summary>
     [Fact]
     public void Leaves_out_the_distribution_when_none_is_set()

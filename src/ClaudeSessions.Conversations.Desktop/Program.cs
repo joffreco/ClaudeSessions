@@ -7,7 +7,6 @@ using Avalonia.Controls;
 using ClaudeSessions.Adapters;
 using ClaudeSessions.Adapters.Bridge;
 using ClaudeSessions.Adapters.Consignes;
-using ClaudeSessions.Adapters.ModelChat;
 using ClaudeSessions.Adapters.Transcripts;
 using ClaudeSessions.Conversations.Ui;
 
@@ -99,7 +98,6 @@ internal static class Program
             Images = new LocalImageDrop(new BridgeImages(settings.WindowsPathOf(settings.SessionImagesFolder), settings.SessionImagesFolder)),
             WindowsPathOf = settings.WindowsPathOf,
             Consignes = new ConsigneDesk(new FolderConsigneSource(settings.ConsignesDirectory), new JsonReadingStateStore(AppPaths.ConsignesStateFile)),
-            ModelChat = Uri.TryCreate(settings.ModelChatAddress, UriKind.Absolute, out Uri? modelChat) ? new HttpModelChat(modelChat) : null,
         };
     }
 
@@ -111,19 +109,20 @@ internal static class Program
             return WslRoots();
         }
         AppSettings settings = AppSettingsFile.Load(AppPaths.SettingsFile, WslDefaultDistribution.Read());
-        return new BridgeRoots(settings.ProjectsDirectory, settings.StatusLinesDirectory, AppPaths.SessionRecordsFolder, AppPaths.WorkspaceFile, AppPaths.TabStatesFile);
+        return new BridgeRoots(settings.ProjectsDirectory, settings.StatusLinesDirectory, AppPaths.SessionRecordsFolder, AppPaths.WorkspaceFile, AppPaths.TabStatesFile, settings.MinistralChatsDirectory);
     }
 
     // The WSL files of the sessions, and the workspace that ClaudeSessions keeps for the Windows user.
     private static BridgeRoots WslRoots()
     {
-        string claude = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string claude = Path.Combine(home, ".claude");
         string workspace = Environment.GetEnvironmentVariable("CONVERSATIONS_WORKSPACE")
             ?? Directory.EnumerateDirectories("/mnt/c/Users")
                 .Select(user => Path.Combine(user, "AppData", "Local", "ClaudeSessions", "workspace.json"))
                 .FirstOrDefault(File.Exists)
             ?? "workspace.json";
         string tabStates = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(workspace))!, "tab-states.json");
-        return new BridgeRoots(Path.Combine(claude, "projects"), Path.Combine(claude, "session-status"), Path.Combine(claude, "session-tabs"), workspace, tabStates);
+        return new BridgeRoots(Path.Combine(claude, "projects"), Path.Combine(claude, "session-status"), Path.Combine(claude, "session-tabs"), workspace, tabStates, Path.Combine(home, "ministral", ".conversations"));
     }
 }

@@ -18,7 +18,7 @@ public sealed class WslCommandLine
 
     /// <summary>Builds the command line of a tab.</summary>
     /// <param name="request">The tab, its session and its directory.</param>
-    /// <returns>wsl.exe -d &lt;distro&gt; --cd &lt;cwd&gt; -e &lt;launcher&gt; &lt;tab&gt; &lt;session&gt;, each part quoted; without -d when no distribution is set.</returns>
+    /// <returns>wsl.exe -d &lt;distro&gt; --cd &lt;cwd&gt; -e &lt;launcher&gt; &lt;tab&gt; &lt;session&gt;, each part quoted, the launcher being that of the tab's kind; without -d when no distribution is set.</returns>
     public string Build(TabLaunchRequest request)
     {
         string[] arguments =
@@ -26,7 +26,7 @@ public sealed class WslCommandLine
             _settings.WslExecutable,
             .. Distribution(),
             "--cd", request.Cwd,
-            "-e", _settings.LauncherPath,
+            "-e", request.Kind == TabKind.Ministral ? _settings.MinistralLauncherPath : _settings.LauncherPath,
             request.TabId.ToString(),
             request.SessionId.ToString(),
         ];

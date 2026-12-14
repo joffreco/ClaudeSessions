@@ -35,19 +35,26 @@ internal sealed class CoordinatorCommands(Dispatcher dispatcher, WindowCoordinat
     }
 
     /// <inheritdoc />
-    public Task<WindowOutcome> OpenWindowAsync()
+    public Task<WindowOutcome> OpenWindowAsync(TabKind kind = TabKind.Claude)
     {
         return dispatcher.InvokeAsync(() =>
         {
-            coordinator.NewWindow();
+            if (kind == TabKind.Ministral)
+            {
+                coordinator.NewMinistralWindow();
+            }
+            else
+            {
+                coordinator.NewWindow();
+            }
             return WindowOutcome.Done;
         }).Task;
     }
 
     /// <inheritdoc />
-    public Task<WindowOutcome> OpenTabAsync(WindowId windowId)
+    public Task<WindowOutcome> OpenTabAsync(WindowId windowId, TabKind kind = TabKind.Claude)
     {
-        return dispatcher.InvokeAsync(() => coordinator.NewTabIn(windowId)).Task;
+        return dispatcher.InvokeAsync(() => kind == TabKind.Ministral ? coordinator.NewMinistralTab(windowId) : coordinator.NewTabIn(windowId)).Task;
     }
 
     /// <inheritdoc />

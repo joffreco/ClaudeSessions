@@ -6,7 +6,6 @@ using System.Security.Cryptography;
 using System.Windows;
 using ClaudeSessions.Adapters;
 using ClaudeSessions.Adapters.Bridge;
-using ClaudeSessions.Adapters.ModelChat;
 using ClaudeSessions.Adapters.Transcripts;
 using ClaudeSessions.Core.Application;
 using ClaudeSessions.Core.Domain;
@@ -25,7 +24,6 @@ internal sealed class App : Application, IDisposable
     private readonly SessionCommandPipe _commands = new();
     private readonly TabStateFile _tabStates = new(AppPaths.TabStatesFile);
     private BridgeServer? _bridge;
-    private HttpModelChat? _modelChat;
 
     private App(SingleInstanceGate gate)
     {
@@ -92,18 +90,14 @@ internal sealed class App : Application, IDisposable
         _commands.Listen(commands);
         if (settings.BridgePort > 0)
         {
-            if (Uri.TryCreate(settings.ModelChatAddress, UriKind.Absolute, out Uri? modelChat))
-            {
-                _modelChat = new HttpModelChat(modelChat);
-            }
-            _bridge = StartBridge(settings, commands, _modelChat);
+            _bridge = StartBridge(settings, commands);
         }
         SystemEvents.SessionSwitch += OnSessionSwitch;
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
     }
 
     // The bridge to another device; a failure to start leaves the app as it is, with a message.
-    private static BridgeServer? StartBridge(AppSettings settings, CoordinatorCommands commands, HttpModelChat? modelChat)
+    private static BridgeServer? StartBridge(AppSettings settings, CoordinatorCommands commands)
     {
         BridgeCertificates? certificates = null;
         try
@@ -111,10 +105,9 @@ internal sealed class App : Application, IDisposable
             certificates = BridgeCertificates.LoadOrCreate(AppPaths.BridgeFolder);
             BridgeServer bridge = new(
                 certificates,
-                new BridgeRoots(settings.ProjectsDirectory, settings.StatusLinesDirectory, AppPaths.SessionRecordsFolder, AppPaths.WorkspaceFile, AppPaths.TabStatesFile),
+                new BridgeRoots(settings.ProjectsDirectory, settings.StatusLinesDirectory, AppPaths.SessionRecordsFolder, AppPaths.WorkspaceFile, AppPaths.TabStatesFile, settings.MinistralChatsDirectory),
                 commands,
-                images: new BridgeImages(settings.WindowsPathOf(settings.SessionImagesFolder), settings.SessionImagesFolder),
-                modelChat: modelChat);
+                images: new BridgeImages(settings.WindowsPathOf(settings.SessionImagesFolder), settings.SessionImagesFolder));
             bridge.Start(settings.BridgePort);
             return bridge;
         }
@@ -166,7 +159,6 @@ internal sealed class App : Application, IDisposable
     {
         _commands.Dispose();
         _bridge?.Dispose();
-        _modelChat?.Dispose();
         _tabStates.Publish(new Dictionary<TabId, TabState>());
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;

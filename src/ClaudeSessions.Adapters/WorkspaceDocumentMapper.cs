@@ -10,6 +10,9 @@ namespace ClaudeSessions.Adapters;
 /// <summary>Converts the workspace to and from its serialized document.</summary>
 public sealed class WorkspaceDocumentMapper
 {
+    /// <summary>The <see cref="TabDocument.Kind"/> of a tab that chats with the local model.</summary>
+    public const string MinistralKind = "ministral";
+
     /// <summary>Converts a workspace to its document.</summary>
     /// <param name="workspace">The workspace.</param>
     /// <returns>The document, at the current format version.</returns>
@@ -65,6 +68,7 @@ public sealed class WorkspaceDocumentMapper
             Cwd = tab.Cwd,
             SessionId = tab.SessionId.ToString(),
             Title = tab.Title,
+            Kind = tab.Kind == TabKind.Ministral ? MinistralKind : null,
         };
     }
 
@@ -115,7 +119,9 @@ public sealed class WorkspaceDocumentMapper
         {
             throw new InvalidDataException($"Invalid working directory '{document.Cwd}'.");
         }
-        return new SessionTab(tabId, document.Cwd, sessionId, document.Title is null ? null : SessionTitle.Parse(document.Title).Text);
+        // A kind this version does not know runs as a Claude Code session, as before the field existed.
+        TabKind kind = document.Kind == MinistralKind ? TabKind.Ministral : TabKind.Claude;
+        return new SessionTab(tabId, document.Cwd, sessionId, document.Title is null ? null : SessionTitle.Parse(document.Title).Text, kind);
     }
 
     private static ClosedTab ToClosedTab(ClosedTabDocument document)

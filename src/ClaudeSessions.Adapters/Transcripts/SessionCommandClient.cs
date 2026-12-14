@@ -18,10 +18,10 @@ public abstract class SessionCommandClient : ISessionCommands
     public Task<WindowOutcome> ShowTabAsync(TabId tabId) => SendWindowAsync(SessionCommandProtocol.Show(tabId));
 
     /// <inheritdoc />
-    public Task<WindowOutcome> OpenWindowAsync() => SendWindowAsync(SessionCommandProtocol.Window());
+    public Task<WindowOutcome> OpenWindowAsync(TabKind kind = TabKind.Claude) => SendWindowAsync(SessionCommandProtocol.Window(kind));
 
     /// <inheritdoc />
-    public Task<WindowOutcome> OpenTabAsync(WindowId windowId) => SendWindowAsync(SessionCommandProtocol.Tab(windowId));
+    public Task<WindowOutcome> OpenTabAsync(WindowId windowId, TabKind kind = TabKind.Claude) => SendWindowAsync(SessionCommandProtocol.Tab(windowId, kind));
 
     /// <inheritdoc />
     public Task<WindowOutcome> RenameWindowAsync(WindowId windowId, string? name) => SendWindowAsync(SessionCommandProtocol.Rename(windowId, name));

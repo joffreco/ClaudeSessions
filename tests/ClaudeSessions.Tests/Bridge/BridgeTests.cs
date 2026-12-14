@@ -40,7 +40,8 @@ public sealed class BridgeTests : IDisposable
             Path.Combine(_home.Path, "session-status"),
             Path.Combine(_home.Path, "session-tabs"),
             Path.Combine(_home.Path, "workspace.json"),
-            Path.Combine(_home.Path, "tab-states.json"));
+            Path.Combine(_home.Path, "tab-states.json"),
+            Path.Combine(_home.Path, "ministral", ".conversations"));
         _bridgeCertificates = BridgeCertificates.LoadOrCreate(_certificates.Path);
         _server = new BridgeServer(_bridgeCertificates, _roots, _commands, images: new BridgeImages(Path.Combine(_home.Path, "session-images"), "/home/joff/.claude/session-images"));
         _server.Start(0, IPAddress.Loopback);
@@ -69,6 +70,21 @@ public sealed class BridgeTests : IDisposable
         FileSlice tail = files.Read(Path.Combine(_roots.StatusLines, Session + ".txt"), -3, 100)!;
         Assert.Equal(("42%", 7L, 10L), (Encoding.UTF8.GetString(tail.Data), tail.Offset, tail.Size));
         Assert.Null(files.Read(Path.Combine(_roots.StatusLines, "absent.txt"), 0, 100));
+    }
+
+    /// <summary>The device reads the conversations of the Ministral tabs, and nothing else of their workspace.</summary>
+    [Fact]
+    public async Task Reads_the_ministral_conversations_only()
+    {
+        _home.Write($"ministral/.conversations/{Session}.jsonl", "{\"role\":\"user\",\"text\":\"Bonjour\"}\n");
+        string notes = _home.Write("ministral/notes.md", "privé");
+        using BridgeConnection connection = Connect();
+        BridgeRoots roots = await connection.HelloAsync();
+
+        Conversation? conversation = await new MinistralTranscriptSource(roots.Ministral!, new RemoteFileAccess(connection)).ReadAsync(Session);
+
+        Assert.Equal("Bonjour", Assert.IsType<UserPrompt>(Assert.Single(conversation!.Entries)).Text);
+        Assert.Throws<IOException>(() => new RemoteFileAccess(connection).Read(notes, 0, 100));
     }
 
     /// <summary>The device reads the tab states ClaudeSessions published, as Conversations reads them locally.</summary>
@@ -226,9 +242,9 @@ public sealed class BridgeTests : IDisposable
 
         public Task<WindowOutcome> ShowTabAsync(TabId tabId) => Record($"show {tabId}");
 
-        public Task<WindowOutcome> OpenWindowAsync() => Record("window");
+        public Task<WindowOutcome> OpenWindowAsync(TabKind kind = TabKind.Claude) => Record(kind == TabKind.Claude ? "window" : $"window {kind}");
 
-        public Task<WindowOutcome> OpenTabAsync(WindowId windowId) => Record($"tab {windowId}");
+        public Task<WindowOutcome> OpenTabAsync(WindowId windowId, TabKind kind = TabKind.Claude) => Record(kind == TabKind.Claude ? $"tab {windowId}" : $"tab {windowId} {kind}");
 
         public Task<WindowOutcome> RenameWindowAsync(WindowId windowId, string? name) => Record($"rename {windowId} {name}");
 

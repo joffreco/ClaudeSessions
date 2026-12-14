@@ -10,7 +10,7 @@ namespace ClaudeSessions.Adapters.Transcripts;
 /// <summary>
 /// The commands of Conversations to ClaudeSessions, written the same way whatever carries them: a request is
 /// one JSON line <c>{"command":…,"tabId":…,"windowId":…,"text":…}</c>, with command <c>prompt</c>, <c>show</c>,
-/// <c>window</c>, <c>tab</c>, <c>rename</c> (the name in <c>text</c>, none to take it away), <c>update</c>, <c>wake</c>, <c>seen</c>, <c>key</c> (the key's name in <c>text</c>), <c>answer</c> (the answer as JSON in <c>text</c>), <c>approveplan</c> (<c>auto</c> or <c>manual</c> in <c>text</c>), <c>type</c> (the characters in <c>text</c>), <c>screen</c> or <c>rewind</c> (which adds <c>steps</c> and <c>mode</c>); the answer is one line holding the outcome's name, or for <c>screen</c> the screen as JSON (<c>{"Lines":[…],"Columns":…}</c>), <c>none</c> when there is none.
+/// <c>window</c>, <c>tab</c>, <c>ministralwindow</c>, <c>ministraltab</c> (a tab that chats with the local model), <c>rename</c> (the name in <c>text</c>, none to take it away), <c>update</c>, <c>wake</c>, <c>seen</c>, <c>key</c> (the key's name in <c>text</c>), <c>answer</c> (the answer as JSON in <c>text</c>), <c>approveplan</c> (<c>auto</c> or <c>manual</c> in <c>text</c>), <c>type</c> (the characters in <c>text</c>), <c>screen</c> or <c>rewind</c> (which adds <c>steps</c> and <c>mode</c>); the answer is one line holding the outcome's name, or for <c>screen</c> the screen as JSON (<c>{"Lines":[…],"Columns":…}</c>), <c>none</c> when there is none.
 /// The named pipe carries them on this computer (<see cref="SessionCommandPipe"/>), the bridge from another
 /// device (<see cref="Bridge.RemoteSessionCommands"/>).
 /// </summary>
@@ -43,6 +43,10 @@ public static class SessionCommandProtocol
     // Apart from "updateapply", which an older ClaudeSessions would take as an update of every app.
     private const string UpdateConversationsCommand = "updateconversations";
 
+    // Apart from "window" and "tab", which an older ClaudeSessions would take as opening a Claude Code session.
+    private const string MinistralWindowCommand = "ministralwindow";
+    private const string MinistralTabCommand = "ministraltab";
+
     // Apart from "wake", which an older ClaudeSessions would take as waking every tab.
     private const string WakeTabCommand = "waketab";
 
@@ -72,9 +76,9 @@ public static class SessionCommandProtocol
 
     internal static string Show(TabId tabId) => Line(ShowCommand, tabId.ToString(), null, null);
 
-    internal static string Window() => Line(WindowCommand, null, null, null);
+    internal static string Window(TabKind kind = TabKind.Claude) => Line(kind == TabKind.Ministral ? MinistralWindowCommand : WindowCommand, null, null, null);
 
-    internal static string Tab(WindowId windowId) => Line(TabCommand, null, windowId.ToString(), null);
+    internal static string Tab(WindowId windowId, TabKind kind = TabKind.Claude) => Line(kind == TabKind.Ministral ? MinistralTabCommand : TabCommand, null, windowId.ToString(), null);
 
     internal static string Rename(WindowId windowId, string? name) => Line(RenameCommand, null, windowId.ToString(), name);
 
@@ -165,6 +169,10 @@ public static class SessionCommandProtocol
                 return (await commands.OpenWindowAsync().ConfigureAwait(false)).ToString();
             case TabCommand when WindowId.TryParse(request.WindowId, out WindowId windowId):
                 return (await commands.OpenTabAsync(windowId).ConfigureAwait(false)).ToString();
+            case MinistralWindowCommand:
+                return (await commands.OpenWindowAsync(TabKind.Ministral).ConfigureAwait(false)).ToString();
+            case MinistralTabCommand when WindowId.TryParse(request.WindowId, out WindowId ministralWindow):
+                return (await commands.OpenTabAsync(ministralWindow, TabKind.Ministral).ConfigureAwait(false)).ToString();
             case RenameCommand when WindowId.TryParse(request.WindowId, out WindowId renamed):
                 return (await commands.RenameWindowAsync(renamed, request.Text).ConfigureAwait(false)).ToString();
             case UpdateCommand:

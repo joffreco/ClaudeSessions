@@ -523,6 +523,7 @@ public sealed class TabTerminal : Border
             SessionKey.Tab => TypeText("\t"),
             SessionKey.ShiftTab => TypeText("\u001b[Z"),
             SessionKey.Backspace => TypeText("\u007f"),
+            SessionKey.Interrupt => TypeText("\u0003"),
             _ => false,
         };
     }

@@ -16,14 +16,17 @@ public sealed class ConversationTabs
 {
     private readonly IConversationTabSource _tabs;
     private readonly ITabSessionSource _sessions;
+    private readonly MinistralSessions? _ministral;
 
     /// <summary>Creates the list.</summary>
     /// <param name="tabs">The tabs saved by ClaudeSessions.</param>
     /// <param name="sessions">The sessions recorded by the hook.</param>
-    public ConversationTabs(IConversationTabSource tabs, ITabSessionSource sessions)
+    /// <param name="ministral">Told the sessions of the Ministral tabs at each read; none when null.</param>
+    public ConversationTabs(IConversationTabSource tabs, ITabSessionSource sessions, MinistralSessions? ministral = null)
     {
         _tabs = tabs;
         _sessions = sessions;
+        _ministral = ministral;
     }
 
     /// <summary>Reads the tabs and their current session.</summary>
@@ -38,9 +41,11 @@ public sealed class ConversationTabs
         List<ConversationTab> current = [];
         foreach (ConversationTab tab in saved)
         {
-            SessionId? recorded = await _sessions.ReadAsync(tab.Id).ConfigureAwait(false);
+            // The hook runs in Claude Code only: a Ministral tab keeps its session for good.
+            SessionId? recorded = tab.Kind == TabKind.Claude ? await _sessions.ReadAsync(tab.Id).ConfigureAwait(false) : null;
             current.Add(recorded is SessionId session ? tab with { Session = session } : tab);
         }
+        _ministral?.Track(current);
         return current;
     }
 }

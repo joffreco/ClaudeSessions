@@ -21,14 +21,16 @@ public interface ISessionCommands
     /// <returns>Done, or NoSuchWindow when no open window holds the tab.</returns>
     Task<WindowOutcome> ShowTabAsync(TabId tabId);
 
-    /// <summary>Opens a new window with one tab in the default directory.</summary>
+    /// <summary>Opens a new window with one tab in the default directory, or one that chats with the local model.</summary>
+    /// <param name="kind">What the tab runs.</param>
     /// <returns>What became of the command.</returns>
-    Task<WindowOutcome> OpenWindowAsync();
+    Task<WindowOutcome> OpenWindowAsync(TabKind kind = TabKind.Claude);
 
-    /// <summary>Opens a new tab in a window, in the directory of its selected tab.</summary>
+    /// <summary>Opens a new tab in a window, in the directory of its selected tab, or one that chats with the local model.</summary>
     /// <param name="windowId">The window.</param>
+    /// <param name="kind">What the tab runs.</param>
     /// <returns>What became of the command.</returns>
-    Task<WindowOutcome> OpenTabAsync(WindowId windowId);
+    Task<WindowOutcome> OpenTabAsync(WindowId windowId, TabKind kind = TabKind.Claude);
 
     /// <summary>Names an open window, shown instead of its number, or takes its name away.</summary>
     /// <param name="windowId">The window.</param>

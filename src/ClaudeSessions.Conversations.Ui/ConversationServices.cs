@@ -47,9 +47,6 @@ public sealed record ConversationServices(
     /// <summary>Gets the system's voice typing, turned on with Space in the empty field; null where there is none.</summary>
     public IVoiceTyping? VoiceTyping { get; init; }
 
-    /// <summary>Gets the free chat with the local model of joff-quizz; null where it cannot be reached.</summary>
-    public Adapters.ModelChat.IModelChat? ModelChat { get; init; }
-
     /// <summary>Reads the files of this computer.</summary>
     /// <param name="roots">Where the files are.</param>
     /// <param name="commands">The channel to ClaudeSessions, usually its named pipe.</param>
@@ -70,15 +67,22 @@ public sealed record ConversationServices(
     public static ConversationServices Remote(BridgeConnection connection, BridgeRoots roots, string? snapshotFolder = null)
     {
         TranscriptSnapshots? snapshots = snapshotFolder is null ? null : new TranscriptSnapshots(snapshotFolder);
-        return Of(roots, new RemoteFileAccess(connection), new RemoteSessionCommands(connection), snapshots) with { Images = new RemoteImageDrop(connection), ModelChat = new RemoteModelChat(connection) };
+        return Of(roots, new RemoteFileAccess(connection), new RemoteSessionCommands(connection), snapshots) with { Images = new RemoteImageDrop(connection) };
     }
 
     private static ConversationServices Of(BridgeRoots roots, IFileAccess files, ISessionCommands commands, TranscriptSnapshots? snapshots = null)
     {
+        // A bridge older than the Ministral tabs names no folder for them: their conversation then reads as empty.
+        MinistralSessions? ministral = roots.Ministral is null ? null : new MinistralSessions();
+        ITranscriptSource TranscriptsOf()
+        {
+            JsonlTranscriptSource claude = new(roots.Projects, files, snapshots);
+            return ministral is null ? claude : new TabKindTranscriptSource(ministral, claude, new MinistralTranscriptSource(roots.Ministral!, files));
+        }
         return new ConversationServices(
-            new ConversationTabs(new WorkspaceConversationTabSource(roots.Workspace, files), new HookFileTabSessionSource(roots.SessionRecords, files)),
-            new JsonlTranscriptSource(roots.Projects, files, snapshots),
-            new JsonlTranscriptSource(roots.Projects, files, snapshots),
+            new ConversationTabs(new WorkspaceConversationTabSource(roots.Workspace, files), new HookFileTabSessionSource(roots.SessionRecords, files), ministral),
+            TranscriptsOf(),
+            TranscriptsOf(),
             commands,
             new StatusLineFiles(roots.StatusLines, files),
             // A bridge older than the published states names no file: no tab state, as before them.

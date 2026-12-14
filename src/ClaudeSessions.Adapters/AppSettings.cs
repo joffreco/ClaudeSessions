@@ -33,8 +33,14 @@ public sealed record AppSettings
     /// <summary>TCP port of the bridge through which another device follows and drives the sessions; 0 leaves the bridge off.</summary>
     public int BridgePort { get; init; }
 
-    /// <summary>Address of the joff-quizz model chat the bridge relays to the devices; empty leaves the relay off.</summary>
-    public string ModelChatAddress { get; init; } = "http://127.0.0.1:8080/v1/chats/libre";
+    /// <summary>WSL path of the launcher of a tab that chats with the local model (ollama-connector, from the ollama-local repo).</summary>
+    public string MinistralLauncherPath { get; init; } = "/home/joff/.local/bin/ollama-connector";
+
+    /// <summary>WSL folder where a tab that chats with the local model runs, the only one the model may read and write.</summary>
+    public string MinistralCwd => WslHome.TrimEnd('/') + "/ministral";
+
+    /// <summary>Folder where ollama-connector keeps its conversations, one file per session, as Windows sees it.</summary>
+    public string MinistralChatsDirectory => WindowsPathOf(MinistralCwd + "/.conversations");
 
     /// <summary>Folder where the sessions deposit their consignes, as Windows sees it.</summary>
     public string ConsignesDirectory => WindowsPathOf(WslHome.TrimEnd('/') + "/.claude/consignes");

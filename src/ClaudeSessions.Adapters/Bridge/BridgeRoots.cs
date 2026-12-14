@@ -9,4 +9,8 @@ namespace ClaudeSessions.Adapters.Bridge;
 /// <param name="SessionRecords">The folder where the hook records the session of each tab.</param>
 /// <param name="Workspace">ClaudeSessions' workspace.json, listing the windows and their tabs.</param>
 /// <param name="TabStates">ClaudeSessions' tab-states.json, the state of each tab as it paints it.</param>
-public sealed record BridgeRoots(string Projects, string StatusLines, string SessionRecords, string Workspace, string TabStates);
+/// <param name="Ministral">
+/// The ~/ministral/.conversations folder, holding the conversations of the tabs that chat with the local model;
+/// null from a bridge older than those tabs.
+/// </param>
+public sealed record BridgeRoots(string Projects, string StatusLines, string SessionRecords, string Workspace, string TabStates, string? Ministral = null);

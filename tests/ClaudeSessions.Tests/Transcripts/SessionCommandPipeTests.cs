@@ -46,7 +46,9 @@ public sealed class SessionCommandPipeTests
         Assert.Equal(WindowOutcome.NoSuchWindow, await client.ShowTabAsync(Tab));
         Assert.Equal(WindowOutcome.NoSuchWindow, await client.UpdateAsync());
         Assert.Equal(WindowOutcome.NoSuchWindow, await client.WakeAllAsync());
-        Assert.Equal(["window", "tab " + Window, "show " + Tab, "update", "wake"], received.Calls);
+        Assert.Equal(WindowOutcome.NoSuchWindow, await client.OpenWindowAsync(TabKind.Ministral));
+        Assert.Equal(WindowOutcome.NoSuchWindow, await client.OpenTabAsync(Window, TabKind.Ministral));
+        Assert.Equal(["window", "tab " + Window, "show " + Tab, "update", "wake", "window Ministral", "tab " + Window + " Ministral"], received.Calls);
     }
 
     /// <summary>A window's name reaches ClaudeSessions whole, line breaks and quotes included, and its outcome comes back.</summary>
@@ -284,15 +286,15 @@ public sealed class SessionCommandPipeTests
             return Task.FromResult(Opening);
         }
 
-        public Task<WindowOutcome> OpenWindowAsync()
+        public Task<WindowOutcome> OpenWindowAsync(TabKind kind = TabKind.Claude)
         {
-            Calls.Add("window");
+            Calls.Add(kind == TabKind.Claude ? "window" : $"window {kind}");
             return Task.FromResult(Opening);
         }
 
-        public Task<WindowOutcome> OpenTabAsync(WindowId windowId)
+        public Task<WindowOutcome> OpenTabAsync(WindowId windowId, TabKind kind = TabKind.Claude)
         {
-            Calls.Add($"tab {windowId}");
+            Calls.Add(kind == TabKind.Claude ? $"tab {windowId}" : $"tab {windowId} {kind}");
             return Task.FromResult(Opening);
         }
 

@@ -35,4 +35,6 @@ public enum SessionKey
 
     /// <summary>Backspace, to erase in a menu's filter.</summary>
     Backspace,
+    /// <summary>Ctrl+C, which interrupts the local model of a Ministral tab, as Escape does Claude.</summary>
+    Interrupt,
 }

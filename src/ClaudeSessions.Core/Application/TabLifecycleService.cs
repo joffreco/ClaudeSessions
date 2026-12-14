@@ -276,8 +276,7 @@ public sealed class TabLifecycleService
     private async Task PutOutdatedTabsToSleepAsync()
     {
         List<OutdatedCandidate> candidates = _runs
-            // A chat with the local model runs no Claude Code to be outdated.
-            .Where(pair => _workspace.LaunchRequestFor(pair.Key).Kind == TabKind.Claude && CanSuspend(pair.Key, DormancyReason.Outdated))
+            .Where(pair => TabKindTraits.Of(_workspace.LaunchRequestFor(pair.Key).Kind).CanBeOutdated && CanSuspend(pair.Key, DormancyReason.Outdated))
             .Select(pair => new OutdatedCandidate(pair.Key, SessionOf(pair.Key), pair.Value.LastLaunch, pair.Value.LastTouched))
             .ToList();
         foreach (OutdatedCandidate outdated in await _outdated.SelectAsync(candidates).ConfigureAwait(true))

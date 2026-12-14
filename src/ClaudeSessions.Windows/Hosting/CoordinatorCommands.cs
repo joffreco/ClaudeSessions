@@ -1,7 +1,6 @@
 using System.Threading.Tasks;
 using System.Windows.Threading;
 using ClaudeSessions.Adapters;
-using ClaudeSessions.Adapters.Transcripts;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Transcripts.Domain;
 using ClaudeSessions.Core.Transcripts.Interfaces;
@@ -14,8 +13,8 @@ namespace ClaudeSessions.Windows.Hosting;
 /// </summary>
 /// <param name="dispatcher">The UI thread.</param>
 /// <param name="coordinator">Drives the windows.</param>
-/// <param name="prompts">The dialogs the hook offers, whose answers are handed to it.</param>
-internal sealed class CoordinatorCommands(Dispatcher dispatcher, WindowCoordinator coordinator, PermissionPromptFiles prompts) : ISessionCommands
+/// <param name="prompts">The dialogs the sessions wait on, whose answers are handed to them.</param>
+internal sealed class CoordinatorCommands(Dispatcher dispatcher, WindowCoordinator coordinator, IPermissionAnswers prompts) : ISessionCommands
 {
     /// <inheritdoc />
     public async Task<PromptOutcome> SendPromptAsync(TabId tabId, string text)
@@ -39,14 +38,7 @@ internal sealed class CoordinatorCommands(Dispatcher dispatcher, WindowCoordinat
     {
         return dispatcher.InvokeAsync(() =>
         {
-            if (kind == TabKind.Ministral)
-            {
-                coordinator.NewMinistralWindow();
-            }
-            else
-            {
-                coordinator.NewWindow();
-            }
+            coordinator.NewWindow(kind);
             return WindowOutcome.Done;
         }).Task;
     }
@@ -54,7 +46,7 @@ internal sealed class CoordinatorCommands(Dispatcher dispatcher, WindowCoordinat
     /// <inheritdoc />
     public Task<WindowOutcome> OpenTabAsync(WindowId windowId, TabKind kind = TabKind.Claude)
     {
-        return dispatcher.InvokeAsync(() => kind == TabKind.Ministral ? coordinator.NewMinistralTab(windowId) : coordinator.NewTabIn(windowId)).Task;
+        return dispatcher.InvokeAsync(() => coordinator.NewTabIn(windowId, kind)).Task;
     }
 
     /// <inheritdoc />

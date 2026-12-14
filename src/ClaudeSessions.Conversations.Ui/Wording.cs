@@ -161,6 +161,29 @@ internal static class Wording
     /// <returns>The sender.</returns>
     public static string AgentSender(AgentMessage message) => message.Sender.Length == 0 ? "Sous-agent" : message.Sender;
 
+    /// <summary>
+    /// What calls put in the model's context, under their line: « 32 l. · ~0,4 k », « image · ~1,5 k »; a few
+    /// characters show as « &lt; 0,1 k ».
+    /// </summary>
+    /// <param name="cost">The calls' cost.</param>
+    /// <returns>The line.</returns>
+    public static string CostLine(ContextCost cost)
+    {
+        List<string> parts = [];
+        if (cost.Lines > 0 || cost.Images == 0)
+        {
+            parts.Add(cost.Lines.ToString("N0", French) + " l.");
+        }
+        if (cost.Images > 0)
+        {
+            parts.Add(cost.Images == 1 ? "image" : cost.Images.ToString(French) + " images");
+        }
+        double thousands = cost.Tokens / 1000.0;
+        parts.Add(cost.Tokens < 50 ? "< 0,1 k"
+            : "~" + thousands.ToString(thousands < 10 ? "0.0" : "N0", French) + " k");
+        return string.Join(" · ", parts);
+    }
+
     /// <summary>The state of consecutive tool calls, beside their line: « en cours », « 1 en échec », or none.</summary>
     /// <param name="calls">The calls.</param>
     /// <returns>The state; empty when all succeeded.</returns>
@@ -423,6 +446,7 @@ internal static class Wording
             RewindOutcome.MenuNotFound => "Le menu /rewind de Claude Code ne s'est pas affiché comme prévu, et rien n'a été restauré.",
             RewindOutcome.MessageMismatch => "Le menu /rewind ne pointait pas sur ce message : il a été refermé sans rien restaurer.",
             RewindOutcome.OptionUnavailable => "Claude Code n'offre pas cette restauration pour ce message, parce qu'aucun fichier n'a changé depuis. Rien n'a été restauré.",
+            RewindOutcome.NotSupported => "Le programme de cet onglet ne sait pas revenir à un message précédent. Rien n'a été restauré.",
             _ => "ClaudeSessions ne répond pas : vérifie qu'il est ouvert et à jour.",
         };
     }

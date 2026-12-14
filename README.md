@@ -220,8 +220,8 @@ src/, tests/                                     source (Core, Adapters, Termina
 src/ClaudeSessions.Consignes/                    the Consignes app (WPF window and hosting)
 src/ClaudeSessions.Core/Consignes/               consignes domain and application logic, no I/O
 src/ClaudeSessions.Adapters/Consignes/           consigne files, Markdown, reading state
-src/ClaudeSessions.Conversations/                the Conversations app (WPF window and hosting)
-src/ClaudeSessions.Ui/                           Markdown rendering shared by Consignes and Conversations
+src/ClaudeSessions.Conversations.Ui/             the Conversations app (Avalonia views), hosted by .Desktop and .Mobile
+src/ClaudeSessions.Ui/                           Markdown rendering of the Consignes app
 src/ClaudeSessions.Terminal/                     the terminal of a tab: ConPTY process, Windows Terminal control, themes
 src/ClaudeSessions.Core/Transcripts/             conversation model and tab list, no I/O
 src/ClaudeSessions.Adapters/Transcripts/         transcript driver, read-only workspace reader, prompt pipe
@@ -271,10 +271,10 @@ The Consignes icon, `src/ClaudeSessions.Consignes/Assets/Consignes.ico`, is a be
 python3 icon/make_consignes_icon.py src/ClaudeSessions.Consignes/Assets/Consignes.ico
 ```
 
-The Conversations icon, `src/ClaudeSessions.Conversations/Assets/Conversations.ico`, two speech bubbles, is drawn by `icon/make_conversations_icon.py`; given a `.png` path and a size, it writes one image to look at instead:
+The Conversations icon, `src/ClaudeSessions.Conversations.Desktop/Assets/Conversations.ico`, two speech bubbles, is drawn by `icon/make_conversations_icon.py`; given a `.png` path and a size, it writes one image to look at instead:
 
 ```bash
-python3 icon/make_conversations_icon.py src/ClaudeSessions.Conversations/Assets/Conversations.ico
+python3 icon/make_conversations_icon.py src/ClaudeSessions.Conversations.Desktop/Assets/Conversations.ico
 python3 icon/make_conversations_icon.py /tmp/preview.png 128
 ```
 

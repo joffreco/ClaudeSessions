@@ -1,0 +1,41 @@
+using ClaudeSessions.Core.Domain;
+using Xunit;
+
+namespace ClaudeSessions.Tests.Core.Domain;
+
+/// <summary>What each kind of tab's program can do.</summary>
+public sealed class TabKindTraitsTests
+{
+    /// <summary>Claude Code records its session by hook, can be outdated, stops on Escape and rewinds.</summary>
+    [Fact]
+    public void Claude_code_has_the_claude_traits()
+    {
+        TabKindTraits traits = TabKindTraits.Of(TabKind.Claude);
+
+        Assert.Same(TabKindTraits.Claude, traits);
+        Assert.True(traits.SessionRecordedByHook);
+        Assert.True(traits.CanBeOutdated);
+        Assert.False(traits.StopsWithInterrupt);
+        Assert.True(traits.CanRewind);
+        Assert.True(traits.HasQuickCommands);
+        Assert.False(traits.HasThread);
+        Assert.True(traits.CanRefuseFilledField);
+    }
+
+    /// <summary>ollama-connector keeps its session, stops on Ctrl+C, has a thread and no rewind.</summary>
+    [Fact]
+    public void The_local_model_chat_has_its_own_traits()
+    {
+        TabKindTraits traits = TabKindTraits.Of(TabKind.Ministral);
+
+        Assert.Same(TabKindTraits.Ministral, traits);
+        Assert.False(traits.SessionRecordedByHook);
+        Assert.False(traits.CanBeOutdated);
+        Assert.True(traits.StopsWithInterrupt);
+        Assert.False(traits.CanRewind);
+        Assert.False(traits.HasQuickCommands);
+        Assert.True(traits.HasThread);
+        Assert.Equal("fil", traits.ThreadAgentId);
+        Assert.False(traits.CanRefuseFilledField);
+    }
+}

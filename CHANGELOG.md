@@ -91,6 +91,7 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Changed
 
+- Claude Code and the local model (Ollama) are kept apart behind ports: what a kind of tab can do is in the domain (`TabKindTraits`: rewind, quick commands, the Fil and its agent id, Escape or Ctrl+C to stop…), and its launcher and folder in `AppSettings.LauncherFor`/`FixedCwdFor`; the transcript source is picked by kind in Core (`TabKindTranscriptSource`, `SessionKinds`); the adapters move to `Adapters/ClaudeCode/` and `Adapters/OllamaConnector/`; the `"ministral"` kind of `workspace.json` is read and written in one place (`TabKindCodec`). The terminal reads each tab's screen with the reader of its kind (`ISessionScreenReader`: `ClaudeCodeScreenReader`, or `PlainScreenReader`, which reads nothing, for the local model), and ClaudeSessions refuses a rewind on a tab that cannot rewind, without typing anything (`RewindOutcome.NotSupported`). The coordinator gets the context gauge and the dialog answers through ports (`IContextUsage`, `IPermissionAnswers`)
 - Status-line pies: when a gauge with elapsed time (Session 5 h, Weekly) has its use ahead of its time elapsed, the time pie is drawn larger and the use pie smaller (`StatusLineText.SwapWhenAhead`, `StatusGauge.Labeled`)
 - The Avalonia Conversations on a computer looks like the Windows one: its palette and Segoe UI Variable, a window of 1100 x 820, a list with a ☰ and « Nouvelle fenêtre » toolbar, foldable windows (a folded header takes its most urgent tab's color and a spinner), one-line tabs (mark, title, folder in small grey) with a blue bar on the selected one, a spinner on a working tab and the green boxed ✳ on a waiting one, a large header with **Terminal** and **Ouvrir le dossier** buttons, the window titled « <tab> — Conversations », the pinned message as a floating card, an activity line with a spinner, and a status line in Cascadia Mono 12 whose gauges are pies (the tooltip gives the gauge's text) between faint « | ». **Envoyer** and **Stop** are unchanged, and the Android app keeps its look
 - Saving pasted images moved to `LocalImageDrop` in `ClaudeSessions.Adapters`, shared by the bridge and the Windows Conversations, which replaces its `ZoomFile` by `ConversationLayoutFile`
@@ -135,6 +136,7 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Removed
 
+- The former WPF Conversations app (`src/ClaudeSessions.Conversations`), replaced by the Avalonia app; its icon moves to `src/ClaudeSessions.Conversations.Desktop/Assets/`
 - `Hosting/ZoomFile.cs`, which kept the zoom of the Windows Conversations alone, replaced by `ConversationLayoutFile`
 - The standalone Consignes repo (`joffreco/Consignes`, never pushed) is superseded by this merge
 - The temporary `[measure]` logs of the Android app (UI held, polling, transcript reads)

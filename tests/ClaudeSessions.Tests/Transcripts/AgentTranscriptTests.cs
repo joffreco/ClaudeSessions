@@ -3,7 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
-using ClaudeSessions.Adapters.Transcripts;
+using ClaudeSessions.Adapters.ClaudeCode;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Transcripts.Domain;
 using ClaudeSessions.Tests.Fakes;

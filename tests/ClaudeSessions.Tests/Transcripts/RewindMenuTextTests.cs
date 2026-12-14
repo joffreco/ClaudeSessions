@@ -1,4 +1,4 @@
-using ClaudeSessions.Adapters.Transcripts;
+using ClaudeSessions.Adapters.ClaudeCode;
 using ClaudeSessions.Core.Transcripts.Domain;
 using Xunit;
 

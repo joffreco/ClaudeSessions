@@ -6,7 +6,6 @@
     <Project Path="src/ClaudeSessions.Terminal/ClaudeSessions.Terminal.csproj" />
     <Project Path="src/ClaudeSessions.Windows/ClaudeSessions.Windows.csproj" />
     <Project Path="src/ClaudeSessions.Consignes/ClaudeSessions.Consignes.csproj" />
-    <Project Path="src/ClaudeSessions.Conversations/ClaudeSessions.Conversations.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/ClaudeSessions.Tests/ClaudeSessions.Tests.csproj" />

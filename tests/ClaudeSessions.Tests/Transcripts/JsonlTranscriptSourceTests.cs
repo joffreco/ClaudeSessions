@@ -4,7 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
-using ClaudeSessions.Adapters.Transcripts;
+using ClaudeSessions.Adapters.ClaudeCode;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Transcripts.Domain;
 using ClaudeSessions.Tests.Fakes;
@@ -299,6 +299,38 @@ public sealed class JsonlTranscriptSourceTests
         Assert.Equal([expected, expected], conversation!.Entries.Select(Describe));
     }
 
+    /// <summary>A tool result past the cap is measured whole, as the model received it, though its text is cut.</summary>
+    [Fact]
+    public async Task Measures_a_cut_tool_result_whole()
+    {
+        string unit = "é\"\\\n\t☃😀a";
+        string longText = string.Concat(Enumerable.Repeat(unit, (TranscriptLineParserCap / unit.Length) + 50)) + "\n\n";
+        using TempFolder folder = new();
+        Write(folder, Prompt("p1", null, "Lis"), Reply("a1", "p1", "m1", Use("t1", "Read")), Result("r1", "a1", "t1", longText));
+
+        ToolCall read = Assert.IsType<ToolCall>(Assert.IsType<AssistantMessage>((await ReadEntries(folder))[1]).Blocks[0]);
+
+        Assert.True(read.Result!.Text.Length <= TranscriptLineParserCap + 1);
+        Assert.Equal(ResultSize.Of(longText), read.Result.Measured);
+        Assert.Equal((TranscriptLineParserCap / unit.Length) + 51, read.Result.Measured.Lines);
+    }
+
+    /// <summary>The images of a tool result are counted apart from its lines of text.</summary>
+    [Fact]
+    public async Task Counts_the_images_of_a_tool_result()
+    {
+        object[] parts = [new { type = "text", text = "une\ndeux" }, new { type = "image", source = new { type = "base64", data = "AAAA" } }];
+        object[] content = [new { type = "tool_result", tool_use_id = "t1", content = parts }];
+        string result = Line(new { type = "user", uuid = "r1", parentUuid = "a1", isSidechain = false, timestamp = Time, message = new { role = "user", content } });
+        using TempFolder folder = new();
+        Write(folder, Prompt("p1", null, "Regarde"), Reply("a1", "p1", "m1", Use("t1", "Read")), result);
+
+        ToolCall read = Assert.IsType<ToolCall>(Assert.IsType<AssistantMessage>((await ReadEntries(folder))[1]).Blocks[0]);
+
+        Assert.Equal(new ResultSize(2, 9, 1), read.Result!.Measured);
+        Assert.Equal(ResultSize.Of(read.Result.Text), read.Result.Measured);
+    }
+
     /// <summary>
     /// A session carried on in a new one, as an automatic compaction does, is followed there: before the first
     /// read from the end of its file, and when the line arrives while it is read.
@@ -356,6 +388,25 @@ public sealed class JsonlTranscriptSourceTests
         Assert.Equal("Deux", Describe(restored.Entries[^1]));
         // The last 4 KB twice for a continued-in line, 4 KB and 1 KB compared, and the line added.
         Assert.InRange(counting.Bytes, 1, 15_000);
+    }
+
+    /// <summary>A tool result restored from a snapshot keeps the size it was measured at before its text was cut.</summary>
+    [Fact]
+    public async Task Restores_the_size_of_a_cut_tool_result()
+    {
+        SessionId other = new(Guid.Parse("bbbbbbbb-0000-0000-0000-000000000002"));
+        using TempFolder folder = new();
+        using TempFolder cache = new();
+        string output = string.Join("\n", Enumerable.Repeat(new string('x', 99), 1_000));
+        Write(folder, Prompt("p1", null, "Lis"), Reply("a1", "p1", "m1", Use("t1", "Read")), Result("r1", "a1", "t1", output));
+        JsonlTranscriptSource first = new(folder.Path, snapshots: new TranscriptSnapshots(cache.Path));
+        await first.ReadAsync(Session);
+        await first.ReadAsync(other);
+
+        Conversation restored = (await new JsonlTranscriptSource(folder.Path, snapshots: new TranscriptSnapshots(cache.Path)).ReadAsync(Session))!;
+
+        ToolCall read = Assert.IsType<ToolCall>(Assert.IsType<AssistantMessage>(restored.Entries[1]).Blocks[0]);
+        Assert.Equal(new ResultSize(1_000, 100_000, 0), read.Result!.Measured);
     }
 
     /// <summary>A transcript that no longer starts with the same bytes is read again from the start.</summary>

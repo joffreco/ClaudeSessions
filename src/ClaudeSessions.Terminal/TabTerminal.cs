@@ -46,6 +46,7 @@ public sealed class TabTerminal : Border
 
     private readonly string _fontFamily;
     private readonly Func<bool> _isDark;
+    private readonly ISessionScreenReader _reader;
     private short _fontSize;
     private TerminalControl? _control;
     private TerminalControl? _connectedControl;
@@ -68,11 +69,13 @@ public sealed class TabTerminal : Border
     /// <param name="fontSize">Font size, in points.</param>
     /// <param name="isDark">Tells whether the dark mode is in force, read at each launch and each repaint.</param>
     /// <param name="background">Background shown around and before the control; a brush the app repaints follows the mode.</param>
-    public TabTerminal(string fontFamily, short fontSize, Func<bool> isDark, Brush background)
+    /// <param name="reader">Reads the screen of the program the tab runs.</param>
+    public TabTerminal(string fontFamily, short fontSize, Func<bool> isDark, Brush background, ISessionScreenReader reader)
     {
         _fontFamily = fontFamily;
         _fontSize = fontSize;
         _isDark = isDark;
+        _reader = reader;
         Background = background;
         IsVisibleChanged += (_, _) => RedrawIfPending();
     }
@@ -306,23 +309,23 @@ public sealed class TabTerminal : Border
         }
     }
 
-    /// <summary>What the field of Claude Code holds, read on the screen.</summary>
-    /// <returns>The text typed; empty when nothing is; null when no field shows.</returns>
+    /// <summary>What the field of the program holds, read on the screen.</summary>
+    /// <returns>The text typed; empty when nothing is; null when no field shows or the screen is not read.</returns>
     public string? PromptField()
     {
         lock (_tapLock)
         {
-            return ClaudePromptField.Read(_screen);
+            return _reader.PromptField(_screen);
         }
     }
 
-    /// <summary>The prompt Claude Code suggests, faint, in its empty field.</summary>
+    /// <summary>The prompt the program suggests, faint, in its empty field.</summary>
     /// <returns>The suggestion; null when the field holds text or shows none.</returns>
     public string? PromptSuggestion()
     {
         lock (_tapLock)
         {
-            return ClaudePromptField.Suggestion(_screen);
+            return _reader.PromptSuggestion(_screen);
         }
     }
 
@@ -369,17 +372,21 @@ public sealed class TabTerminal : Border
     }
 
     /// <summary>
-    /// Takes the session back to before one of the user's messages through the <c>/rewind</c> menu of Claude Code,
-    /// reading the screen at each step: the menu must open, point at the chosen message once moved up, and offer the
-    /// restore wanted; otherwise it is closed and nothing is restored. Claude Code then puts the message back in its
-    /// field, which is emptied, so that the next message sent goes alone.
+    /// Takes the session back to before one of the user's messages through the program's rewind menu (<c>/rewind</c>
+    /// for Claude Code), reading the screen at each step: the menu must open, point at the chosen message once moved
+    /// up, and offer the restore wanted; otherwise it is closed and nothing is restored. The program then puts the
+    /// message back in its field, which is emptied, so that the next message sent goes alone.
     /// </summary>
     /// <param name="prompt">The text of the message to go back to.</param>
     /// <param name="steps">How far up the menu's list the message sits, the last one being 1.</param>
     /// <param name="mode">What to restore.</param>
-    /// <returns>What became of the rewind.</returns>
+    /// <returns>What became of the rewind; NotSupported when the program has no rewind menu.</returns>
     public async Task<RewindOutcome> RewindAsync(string prompt, int steps, RewindMode mode)
     {
+        if (_reader.RewindMenu is not IRewindMenuReader menu)
+        {
+            return RewindOutcome.NotSupported;
+        }
         if (!IsRunning || _connection is not ConPtyConnection connection)
         {
             return RewindOutcome.NotRunning;
@@ -395,8 +402,8 @@ public sealed class TabTerminal : Border
         }
         try
         {
-            connection.WriteInput("/rewind\r");
-            if (!await WaitForScreenAsync(RewindMenuText.ListShown).ConfigureAwait(true))
+            connection.WriteInput(menu.OpenCommand);
+            if (!await WaitForScreenAsync(menu.ListShown).ConfigureAwait(true))
             {
                 await CloseMenuAsync(connection, 1).ConfigureAwait(true);
                 return RewindOutcome.MenuNotFound;
@@ -412,19 +419,19 @@ public sealed class TabTerminal : Border
                 _tap.Clear();
             }
             connection.WriteInput("\r");
-            if (!await WaitForScreenAsync(RewindMenuText.ChoicesShown).ConfigureAwait(true))
+            if (!await WaitForScreenAsync(menu.ChoicesShown).ConfigureAwait(true))
             {
                 await CloseMenuAsync(connection, 2).ConfigureAwait(true);
                 return RewindOutcome.MenuNotFound;
             }
             await WaitForQuietAsync(SubmitMaxWait).ConfigureAwait(true);
-            string screen = RewindMenuText.Visible(TapText());
-            if (!screen.Contains(RewindMenuText.MessageKey(prompt), StringComparison.Ordinal))
+            string output = TapText();
+            if (!menu.PointsAt(output, prompt))
             {
                 await CloseMenuAsync(connection, 2).ConfigureAwait(true);
                 return RewindOutcome.MessageMismatch;
             }
-            if (RewindMenuText.ChoiceKey(screen, mode) is not char key)
+            if (menu.ChoiceKey(output, mode) is not char key)
             {
                 await CloseMenuAsync(connection, 2).ConfigureAwait(true);
                 return RewindOutcome.OptionUnavailable;
@@ -465,9 +472,7 @@ public sealed class TabTerminal : Border
         {
             recent = _recent.ToString();
         }
-        string visible = RewindMenuText.Visible(recent);
-        int shown = visible.LastIndexOf(RewindMenuText.PlanShown, StringComparison.Ordinal);
-        if (shown < 0 || RewindMenuText.PlanApprovalKey(visible[shown..], autoMode) is not char key)
+        if (_reader.PlanApprovalKey(recent, autoMode) is not char key)
         {
             return AnswerOutcome.Expired;
         }
@@ -483,12 +488,12 @@ public sealed class TabTerminal : Border
         }
     }
 
-    private async Task<bool> WaitForScreenAsync(string marker)
+    private async Task<bool> WaitForScreenAsync(Func<string, bool> shown)
     {
         long start = Stopwatch.GetTimestamp();
         while (Stopwatch.GetElapsedTime(start) < MenuTimeout)
         {
-            if (RewindMenuText.Visible(TapText()).Contains(marker, StringComparison.Ordinal))
+            if (shown(TapText()))
             {
                 return true;
             }

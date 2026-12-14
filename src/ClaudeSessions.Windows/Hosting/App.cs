@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Windows;
 using ClaudeSessions.Adapters;
 using ClaudeSessions.Adapters.Bridge;
+using ClaudeSessions.Adapters.ClaudeCode;
 using ClaudeSessions.Adapters.Transcripts;
 using ClaudeSessions.Core.Application;
 using ClaudeSessions.Core.Domain;
@@ -77,7 +78,7 @@ internal sealed class App : Application, IDisposable
         WslTabActivityProbe probe = new(settings.WslExecutable, commandLine);
         IdleSuspensionService sleep = new(preferences, probe, TimeProvider.System);
         OutdatedTabSleep outdated = new(preferences, probe, TimeProvider.System);
-        _coordinator = new WindowCoordinator(service, commandLine, settings, zoom, wheel, sleep, outdated, _tabStates);
+        _coordinator = new WindowCoordinator(service, commandLine, settings, zoom, wheel, sleep, outdated, _tabStates, new StatusLineFiles(settings.StatusLinesDirectory));
         _keyboard = new KeyboardRouter(wheel, _coordinator.ClearBadges);
         _coordinator.Start();
         WindowCoordinator coordinator = _coordinator;

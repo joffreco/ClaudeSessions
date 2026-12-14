@@ -26,4 +26,7 @@ public enum RewindOutcome
 
     /// <summary>The menu does not offer this restore for the chosen message, such as a code restore when no file changed.</summary>
     OptionUnavailable,
+
+    /// <summary>The program the tab runs cannot go back to an earlier message; nothing was typed.</summary>
+    NotSupported,
 }

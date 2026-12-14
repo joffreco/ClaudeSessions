@@ -8,7 +8,7 @@ namespace ClaudeSessions.Core.Domain;
 /// A tab stops waiting once the user looks at it, here or from another device, or when its session works again.
 /// A session that asks for an approval waits until the user looks at it, whatever its marks do, since only the
 /// user can answer. This is only a color: whether a dialog still waits, which blocks the messages, is told by the
-/// hook's request (<c>PermissionPromptFiles.IsWaiting</c>).
+/// hook's request (<c>IPermissionAnswers.IsWaiting</c>).
 /// </summary>
 public sealed class AttentionTracker
 {

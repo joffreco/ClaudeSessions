@@ -19,7 +19,7 @@
 - src/ClaudeSessions.Adapters: JSON stores, settings file, hook record reader, OSC title parser, WSL command line, DTOs (src/ClaudeSessions.Adapters)
 - src/ClaudeSessions.Terminal: the terminal of a tab, ConPTY process and Windows Terminal control, shared by the apps that host sessions (src/ClaudeSessions.Terminal)
 - src/ClaudeSessions.Windows: WPF hosting, keyboard router, single-instance gate, views (src/ClaudeSessions.Windows)
-- Conversations: Avalonia app for Windows and Android; UI in .Conversations.Ui, hosts .Desktop and .Mobile; .Conversations is the old WPF app (src/ClaudeSessions.Conversations*)
+- Conversations: Avalonia app for Windows and Android; UI in .Conversations.Ui, hosts .Desktop and .Mobile (src/ClaudeSessions.Conversations.*)
 - tests/ClaudeSessions.Tests: unit tests for Core and Adapters with in-memory fakes (tests/ClaudeSessions.Tests)
 - wsl/: per-tab launcher, SessionStart hook and one-command setup script (wsl/claude-sessions-tab, wsl/claude-sessions-hook.sh, wsl/setup.sh)
 - icon/: Python script drawing the .ico from pixel grids (icon/make_icon.py)

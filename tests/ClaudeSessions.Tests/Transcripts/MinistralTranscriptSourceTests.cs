@@ -1,11 +1,14 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using ClaudeSessions.Adapters.Transcripts;
+using ClaudeSessions.Adapters.ClaudeCode;
+using ClaudeSessions.Adapters.OllamaConnector;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Transcripts.Application;
 using ClaudeSessions.Core.Transcripts.Domain;
+using ClaudeSessions.Core.Transcripts.Interfaces;
 using ClaudeSessions.Tests.Fakes;
 using Xunit;
 
@@ -92,9 +95,12 @@ public sealed class MinistralTranscriptSourceTests
         using TempFolder folder = new();
         folder.Write("ministral/" + Session + ".jsonl", Prompt + "\n");
         folder.Write("ministral/" + Other + ".jsonl", Prompt + "\n");
-        MinistralSessions ministral = new();
-        ministral.Track([new ConversationTab(new TabId(Guid.NewGuid()), "Ministral", "/m", Session, new WindowId(Guid.NewGuid()), 1, null, TabKind.Ministral)]);
-        TabKindTranscriptSource source = new(ministral, new JsonlTranscriptSource(Path.Combine(folder.Path, "projects")), new MinistralTranscriptSource(Path.Combine(folder.Path, "ministral")));
+        SessionKinds kinds = new();
+        kinds.Track([new ConversationTab(new TabId(Guid.NewGuid()), "Ministral", "/m", Session, new WindowId(Guid.NewGuid()), 1, null, TabKind.Ministral)]);
+        TabKindTranscriptSource source = new(
+            kinds,
+            new JsonlTranscriptSource(Path.Combine(folder.Path, "projects")),
+            new Dictionary<TabKind, ITranscriptSource> { [TabKind.Ministral] = new MinistralTranscriptSource(Path.Combine(folder.Path, "ministral")) });
 
         Assert.Equal("Bonjour", ((UserPrompt)(await source.ReadRecentAsync(Session))!.Entries.Single()).Text);
         Assert.Null(await source.ReadAsync(Other));

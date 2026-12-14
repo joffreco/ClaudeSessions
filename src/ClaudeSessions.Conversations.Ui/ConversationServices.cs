@@ -1,7 +1,11 @@
+using System.Collections.Generic;
 using ClaudeSessions.Adapters;
 using ClaudeSessions.Adapters.Bridge;
+using ClaudeSessions.Adapters.ClaudeCode;
 using ClaudeSessions.Adapters.Files;
+using ClaudeSessions.Adapters.OllamaConnector;
 using ClaudeSessions.Adapters.Transcripts;
+using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Transcripts.Application;
 using ClaudeSessions.Core.Transcripts.Interfaces;
 
@@ -72,15 +76,19 @@ public sealed record ConversationServices(
 
     private static ConversationServices Of(BridgeRoots roots, IFileAccess files, ISessionCommands commands, TranscriptSnapshots? snapshots = null)
     {
-        // A bridge older than the Ministral tabs names no folder for them: their conversation then reads as empty.
-        MinistralSessions? ministral = roots.Ministral is null ? null : new MinistralSessions();
+        SessionKinds kinds = new();
         ITranscriptSource TranscriptsOf()
         {
-            JsonlTranscriptSource claude = new(roots.Projects, files, snapshots);
-            return ministral is null ? claude : new TabKindTranscriptSource(ministral, claude, new MinistralTranscriptSource(roots.Ministral!, files));
+            Dictionary<TabKind, ITranscriptSource> others = [];
+            // A bridge older than the Ministral tabs names no folder for them: their conversation then reads as empty.
+            if (roots.Ministral is string ministral)
+            {
+                others[TabKind.Ministral] = new MinistralTranscriptSource(ministral, files);
+            }
+            return new TabKindTranscriptSource(kinds, new JsonlTranscriptSource(roots.Projects, files, snapshots), others);
         }
         return new ConversationServices(
-            new ConversationTabs(new WorkspaceConversationTabSource(roots.Workspace, files), new HookFileTabSessionSource(roots.SessionRecords, files), ministral),
+            new ConversationTabs(new WorkspaceConversationTabSource(roots.Workspace, files), new HookFileTabSessionSource(roots.SessionRecords, files), kinds),
             TranscriptsOf(),
             TranscriptsOf(),
             commands,

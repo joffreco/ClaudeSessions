@@ -19,7 +19,7 @@ namespace ClaudeSessions.Adapters.Transcripts;
 /// answer of its <c>PermissionRequest</c> hook. Conversations reads the requests, here or through the bridge;
 /// ClaudeSessions writes the answers, on this computer only.
 /// </summary>
-public sealed class PermissionPromptFiles : IPermissionPrompts
+public sealed class PermissionPromptFiles : IPermissionPrompts, IPermissionAnswers
 {
     /// <summary>Largest request read, in bytes: a plan can be long.</summary>
     public const int MaxRequestBytes = 1024 * 1024;
@@ -51,18 +51,15 @@ public sealed class PermissionPromptFiles : IPermissionPrompts
         return Task.Run(() => RequestOf(tabId) is JsonObject request ? PromptOf(request) : null);
     }
 
-    /// <summary>Tells whether Claude Code shows a dialog in a tab's session, whose answer the hook waits for.</summary>
-    /// <param name="tabId">The tab.</param>
-    /// <returns>True while the hook waits; a message typed meanwhile would land in the dialog.</returns>
+    /// <inheritdoc />
+    /// <remarks>The dialog is Claude Code's, and the hook waits for its answer.</remarks>
     public bool IsWaiting(TabId tabId)
     {
         return RequestOf(tabId) is JsonObject request && PromptOf(request) is not null;
     }
 
-    /// <summary>Hands the user's answer to the hook that waits for it, on this computer.</summary>
-    /// <param name="tabId">The tab.</param>
-    /// <param name="answer">The answer.</param>
-    /// <returns>True when the request still waits and the answer was written.</returns>
+    /// <inheritdoc />
+    /// <remarks>The answer is written for the hook that waits for it, on this computer.</remarks>
     public bool Answer(TabId tabId, PermissionAnswer answer)
     {
         if (RequestOf(tabId) is not JsonObject request || (string?)request["id"] != answer.PromptId)

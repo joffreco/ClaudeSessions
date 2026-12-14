@@ -26,7 +26,7 @@ public sealed class WslCommandLine
             _settings.WslExecutable,
             .. Distribution(),
             "--cd", request.Cwd,
-            "-e", request.Kind == TabKind.Ministral ? _settings.MinistralLauncherPath : _settings.LauncherPath,
+            "-e", _settings.LauncherFor(request.Kind),
             request.TabId.ToString(),
             request.SessionId.ToString(),
         ];

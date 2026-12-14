@@ -1,4 +1,5 @@
 using ClaudeSessions.Adapters;
+using ClaudeSessions.Core.Domain;
 using Xunit;
 
 namespace ClaudeSessions.Tests.Adapters;
@@ -46,6 +47,26 @@ public sealed class AppSettingsTests
         AppSettings settings = new();
 
         Assert.Equal(2, settings.ConsignesPollSeconds);
+    }
+
+    /// <summary>Each kind of tab starts its own launcher.</summary>
+    [Fact]
+    public void Gives_each_kind_of_tab_its_launcher()
+    {
+        AppSettings settings = new() { LauncherPath = "/bin/claude-tab", MinistralLauncherPath = "/bin/connector" };
+
+        Assert.Equal("/bin/claude-tab", settings.LauncherFor(TabKind.Claude));
+        Assert.Equal("/bin/connector", settings.LauncherFor(TabKind.Ministral));
+    }
+
+    /// <summary>The local model's tabs all run in its folder; Claude Code's run where each tab is opened.</summary>
+    [Fact]
+    public void Fixes_the_folder_of_the_local_model_tabs_only()
+    {
+        AppSettings settings = new() { WslHome = "/home/someone/" };
+
+        Assert.Equal("/home/someone/ministral", settings.FixedCwdFor(TabKind.Ministral));
+        Assert.Null(settings.FixedCwdFor(TabKind.Claude));
     }
 
     // category N/A: error, malicious, fringe — pure string mapping of values the user sets in their own settings file.

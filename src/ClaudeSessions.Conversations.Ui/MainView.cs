@@ -1580,8 +1580,8 @@ public sealed class MainView : UserControl
         };
     }
 
-    // Whether the tab shown chats with the local model rather than running Claude Code.
-    private bool IsMinistralShown => _selected is TabId shown && _current.TryGetValue(shown, out ConversationTab? tab) && tab.Kind == TabKind.Ministral;
+    // What the program of the tab shown can do; Claude Code's when no tab is shown.
+    private TabKindTraits ShownTraits => _selected is TabId shown && _current.TryGetValue(shown, out ConversationTab? tab) ? TabKindTraits.Of(tab.Kind) : TabKindTraits.Claude;
 
     private async Task SelectAsync(TabId tabId)
     {
@@ -1614,9 +1614,8 @@ public sealed class MainView : UserControl
         _agentPanel?.Close();
         _stop.IsVisible = false;
         _clearField.IsVisible = false;
-        // The quick actions are Claude Code's commands, which the local model's chat does not know.
-        _quick.IsVisible = !IsMinistralShown;
-        _threadButton.IsVisible = IsMinistralShown;
+        _quick.IsVisible = ShownTraits.HasQuickCommands;
+        _threadButton.IsVisible = ShownTraits.HasThread;
         _compaction = null;
         _shownCompacting = false;
         _shownAwaits = false;
@@ -1728,7 +1727,7 @@ public sealed class MainView : UserControl
         _ = handle.Closed.ContinueWith(_ => Dispatcher.UIThread.Post(() => _agentPanel = null), TaskScheduler.Default);
     }
 
-    // Shows the Ministral tab's thread over the view, as a subagent's conversation; a second click goes back.
+    // Shows the thread of the tab's program over the view, as a subagent's conversation; a second click goes back.
     private void ToggleThread()
     {
         if (_agentPanel is AgentPanelHandle open)
@@ -1736,12 +1735,13 @@ public sealed class MainView : UserControl
             open.Close();
             return;
         }
-        if (_selected is not TabId tabId || _services is not ConversationServices services || !_current.TryGetValue(tabId, out ConversationTab? tab))
+        if (_selected is not TabId tabId || _services is not ConversationServices services || !_current.TryGetValue(tabId, out ConversationTab? tab)
+            || TabKindTraits.Of(tab.Kind).ThreadAgentId is not string thread)
         {
             return;
         }
         SessionId session = tab.Session;
-        AgentPanelHandle handle = AgentPanel.Show(_root, $"Fil · {tab.Title}", () => services.Transcripts.ReadAgentAsync(session, Adapters.Transcripts.MinistralTranscriptSource.ThreadId));
+        AgentPanelHandle handle = AgentPanel.Show(_root, $"Fil · {tab.Title}", () => services.Transcripts.ReadAgentAsync(session, thread));
         _agentPanel = handle;
         _threadButton.FontWeight = FontWeight.SemiBold;
         _ = handle.Closed.ContinueWith(_ => Dispatcher.UIThread.Post(() =>
@@ -2358,7 +2358,7 @@ public sealed class MainView : UserControl
         {
             return;
         }
-        if (text is "/rewind" or "/checkpoint" && _images.Count == 0 && !IsMinistralShown)
+        if (text is "/rewind" or "/checkpoint" && _images.Count == 0 && ShownTraits.CanRewind)
         {
             _prompt.Text = "";
             await RewindAsync(null).ConfigureAwait(true);
@@ -2386,7 +2386,7 @@ public sealed class MainView : UserControl
             int entriesAtSend = _shownEntries;
             PromptOutcome outcome = await services.Commands.SendPromptAsync(tabId, text).ConfigureAwait(true);
             _status.Text = Wording.Sent(outcome);
-            _clearField.IsVisible = (outcome is PromptOutcome.FieldNotEmpty or PromptOutcome.NotSubmitted) && !IsMinistralShown;
+            _clearField.IsVisible = (outcome is PromptOutcome.FieldNotEmpty or PromptOutcome.NotSubmitted) && ShownTraits.CanRefuseFilledField;
             if (outcome is PromptOutcome.Sent or PromptOutcome.SentToMenu)
             {
                 _prompt.Text = "";
@@ -2737,8 +2737,7 @@ public sealed class MainView : UserControl
         };
         // Under the bubble, against its right edge, as the bubble itself sits.
         MenuFlyout menu = new() { Items = { copy }, Placement = PlacementMode.BottomEdgeAlignedRight };
-        // The local model's chat has no rewind.
-        if (!IsMinistralShown)
+        if (ShownTraits.CanRewind)
         {
             menu.Items.Insert(0, rewind);
         }

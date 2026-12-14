@@ -119,27 +119,28 @@ public sealed class ConversationTabsTests
         Assert.Equal([TabKind.Ministral, TabKind.Claude, TabKind.Claude], [tabs[0].Kind, tabs[1].Kind, tabs[2].Kind]);
     }
 
-    /// <summary>A Ministral tab keeps its session without asking the hook, and its session is told to the transcripts.</summary>
+    /// <summary>A Ministral tab keeps its session without asking the hook, and each session's kind is told to the transcripts.</summary>
     [Fact]
-    public async Task Tracks_the_sessions_of_the_ministral_tabs()
+    public async Task Tracks_the_kind_of_each_tabs_session()
     {
         FakeTabSessionSource sessions = new();
         sessions.Answer(Tab(TabA), Session(SessionB));
         sessions.Answer(Tab(TabC), null);
-        MinistralSessions ministral = new();
+        SessionKinds kinds = new();
         ConversationTabs tabs = new(
             new StubTabSource([
                 new ConversationTab(Tab(TabA), "Ministral", "/m", Session(SessionA), WindowOf(Window1), 1, null, TabKind.Ministral),
                 new ConversationTab(Tab(TabC), "c", "/c", Session(SessionC), WindowOf(Window1), 1, null)]),
             sessions,
-            ministral);
+            kinds);
 
         IReadOnlyList<ConversationTab>? read = await tabs.ReadAsync();
 
         Assert.NotNull(read);
         Assert.Equal(Session(SessionA), read[0].Session);
-        Assert.True(ministral.Contains(Session(SessionA)));
-        Assert.False(ministral.Contains(Session(SessionC)));
+        Assert.Equal(TabKind.Ministral, kinds.Of(Session(SessionA)));
+        Assert.Equal(TabKind.Claude, kinds.Of(Session(SessionC)));
+        Assert.Equal(TabKind.Claude, kinds.Of(Session(SessionB)));
     }
 
     /// <summary>An unreadable tab list stays unreadable.</summary>

@@ -16,7 +16,7 @@ namespace ClaudeSessions.Adapters.Transcripts;
 /// command printed for Claude Code, and <c>&lt;session&gt;.json</c>, the input Claude Code gave it, from which
 /// the session name is read so that its segment is left out.
 /// </summary>
-public sealed class StatusLineFiles : IStatusLineSource
+public sealed class StatusLineFiles : IStatusLineSource, IContextUsage
 {
     /// <summary>Largest file accepted; a bigger one is not a status line.</summary>
     public const long MaxBytes = 64 * 1024;
@@ -45,9 +45,8 @@ public sealed class StatusLineFiles : IStatusLineSource
         return text is null ? null : StatusLineText.Parse(text, SessionNameIn(ReadFile(session + ".json")));
     }
 
-    /// <summary>Reads the share of the context window a session uses, from the input Claude Code last gave its status line.</summary>
-    /// <param name="session">The session.</param>
-    /// <returns>The percentage, 0 to 100; null when the file or the figure is missing.</returns>
+    /// <inheritdoc />
+    /// <remarks>Read from the input Claude Code last gave the status line; null when the file or the figure is missing.</remarks>
     public int? ContextPercentOf(SessionId session)
     {
         return ContextPercentIn(ReadFile(session + ".json"));

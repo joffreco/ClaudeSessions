@@ -9,13 +9,13 @@ using System.Windows;
 using System.Windows.Threading;
 using ClaudeSessions.Adapters;
 using ClaudeSessions.Adapters.Consignes;
-using ClaudeSessions.Adapters.Transcripts;
 using ClaudeSessions.Core.Application;
 using ClaudeSessions.Core.Application.Dto;
 using ClaudeSessions.Core.Consignes.Application;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Interfaces;
 using ClaudeSessions.Core.Transcripts.Domain;
+using ClaudeSessions.Core.Transcripts.Interfaces;
 using ClaudeSessions.Terminal;
 using ClaudeSessions.Windows.Views;
 
@@ -46,7 +46,7 @@ internal sealed class WindowCoordinator : ITabVisibility
     // How full the context of each session is, read off the UI thread from its status line's input and published
     // with the tab states, for the orange dot of Conversations.
     private static readonly TimeSpan ContextPeriod = TimeSpan.FromSeconds(10);
-    private readonly StatusLineFiles _statusLines;
+    private readonly IContextUsage _contextUsage;
     private readonly DispatcherTimer _contextTimer;
     private Dictionary<SessionId, int> _contexts = [];
     // The prompt Claude Code suggests in each waiting tab's field, read off its screen, published with the tab states.
@@ -69,7 +69,8 @@ internal sealed class WindowCoordinator : ITabVisibility
     /// <param name="sleep">Picks the idle tabs to put to sleep.</param>
     /// <param name="outdated">Picks the tabs on an older Claude Code to put to sleep.</param>
     /// <param name="tabStates">Where the state of the tabs is published for Conversations.</param>
-    public WindowCoordinator(WorkspaceService service, WslCommandLine commandLine, AppSettings settings, ZoomService zoom, WheelScrollService wheel, IdleSuspensionService sleep, OutdatedTabSleep outdated, ITabStatePublisher tabStates)
+    /// <param name="contextUsage">How full the context of each session is.</param>
+    public WindowCoordinator(WorkspaceService service, WslCommandLine commandLine, AppSettings settings, ZoomService zoom, WheelScrollService wheel, IdleSuspensionService sleep, OutdatedTabSleep outdated, ITabStatePublisher tabStates, IContextUsage contextUsage)
     {
         _service = service;
         _tabStates = tabStates;
@@ -83,7 +84,7 @@ internal sealed class WindowCoordinator : ITabVisibility
         Lifecycle.RunChanged += OnRunChanged;
         _timer = new DispatcherTimer { Interval = SynchronizationPeriod };
         _timer.Tick += async (_, _) => await SynchronizeAndSaveAsync().ConfigureAwait(true);
-        _statusLines = new StatusLineFiles(settings.StatusLinesDirectory);
+        _contextUsage = contextUsage;
         _contextTimer = new DispatcherTimer { Interval = ContextPeriod };
         _contextTimer.Tick += async (_, _) => await ReadContextsAsync().ConfigureAwait(true);
         _suggestionTimer = new DispatcherTimer { Interval = SuggestionPeriod };
@@ -138,7 +139,7 @@ internal sealed class WindowCoordinator : ITabVisibility
                 Dictionary<SessionId, int> found = [];
                 foreach (SessionId session in sessions)
                 {
-                    if (_statusLines.ContextPercentOf(session) is int percent)
+                    if (_contextUsage.ContextPercentOf(session) is int percent)
                     {
                         found[session] = percent;
                     }
@@ -525,8 +526,8 @@ internal sealed class WindowCoordinator : ITabVisibility
     public PromptOutcome SendKey(TabId tabId, SessionKey key)
     {
         SessionWindowView? view = _views.Values.FirstOrDefault(candidate => candidate.Model.FindTab(tabId) is not null);
-        // ollama-connector stops its answer on Ctrl+C; Escape would only reach its next line.
-        if (key == SessionKey.Escape && view?.Model.FindTab(tabId)?.Kind == TabKind.Ministral)
+        // A program that stops on Ctrl+C would only get Escape on its next line.
+        if (key == SessionKey.Escape && view?.Model.FindTab(tabId) is SessionTab tab && TabKindTraits.Of(tab.Kind).StopsWithInterrupt)
         {
             key = SessionKey.Interrupt;
         }
@@ -556,11 +557,17 @@ internal sealed class WindowCoordinator : ITabVisibility
     /// <param name="prompt">The text of the message.</param>
     /// <param name="steps">How far up the menu's list the message sits.</param>
     /// <param name="mode">What to restore.</param>
-    /// <returns>What became of the rewind.</returns>
+    /// <returns>What became of the rewind; NotSupported, with nothing typed, when the tab's program cannot rewind.</returns>
     public Task<RewindOutcome> RewindAsync(TabId tabId, string prompt, int steps, RewindMode mode)
     {
         SessionWindowView? view = _views.Values.FirstOrDefault(candidate => candidate.Model.FindTab(tabId) is not null);
-        return view is null ? Task.FromResult(RewindOutcome.NoSuchTab) : view.RewindAsync(tabId, prompt, steps, mode);
+        if (view?.Model.FindTab(tabId) is not SessionTab tab)
+        {
+            return Task.FromResult(RewindOutcome.NoSuchTab);
+        }
+        return TabKindTraits.Of(tab.Kind).CanRewind
+            ? view.RewindAsync(tabId, prompt, steps, mode)
+            : Task.FromResult(RewindOutcome.NotSupported);
     }
 
     /// <summary>Selects a tab and brings its window to the front, asked by Conversations; a tab asleep wakes.</summary>
@@ -578,17 +585,17 @@ internal sealed class WindowCoordinator : ITabVisibility
         return WindowOutcome.Done;
     }
 
-    /// <summary>Opens a new tab in a window, asked by Conversations, in the directory of the window's selected tab.</summary>
+    /// <summary>Opens a new tab of a kind in a window, asked by Conversations, as <see cref="NewTab(SessionWindowView, TabKind)"/> does.</summary>
     /// <param name="windowId">The window.</param>
+    /// <param name="kind">What runs in the tab.</param>
     /// <returns>Done, or NoSuchWindow when no open window has this id.</returns>
-    public WindowOutcome NewTabIn(WindowId windowId)
+    public WindowOutcome NewTabIn(WindowId windowId, TabKind kind = TabKind.Claude)
     {
         if (!_views.TryGetValue(windowId, out SessionWindowView? view))
         {
             return WindowOutcome.NoSuchWindow;
         }
-        SessionTab? selected = view.Model.SelectedTabId is TabId tabId ? view.Model.FindTab(tabId) : null;
-        NewTab(view, selected?.Cwd ?? _service.DefaultCwd);
+        NewTab(view, kind);
         return WindowOutcome.Done;
     }
 
@@ -663,10 +670,11 @@ internal sealed class WindowCoordinator : ITabVisibility
 
     /// <summary>Creates the terminal of a tab, with the configured font at the current zoom, and follows the tab, dormant.</summary>
     /// <param name="tabId">The tab.</param>
+    /// <param name="kind">The program the tab runs, whose screen the terminal reads.</param>
     /// <returns>A terminal that runs nothing yet.</returns>
-    public TabTerminal CreateTerminal(TabId tabId)
+    public TabTerminal CreateTerminal(TabId tabId, TabKind kind)
     {
-        TabTerminal terminal = new(_settings.FontFamily, _zoom.Size, () => AppTheme.IsDark, ChromePalette.SelectedTab);
+        TabTerminal terminal = new(_settings.FontFamily, _zoom.Size, () => AppTheme.IsDark, ChromePalette.SelectedTab, SessionScreenReaders.Of(kind));
         _host.Attach(tabId, terminal);
         Lifecycle.Register(tabId);
         return terminal;
@@ -747,9 +755,19 @@ internal sealed class WindowCoordinator : ITabVisibility
     /// <summary>Opens a new tab in a window.</summary>
     /// <param name="view">The window.</param>
     /// <param name="cwd">WSL directory of the session.</param>
-    public void NewTab(SessionWindowView view, string cwd)
+    /// <param name="kind">What runs in the tab.</param>
+    public void NewTab(SessionWindowView view, string cwd, TabKind kind = TabKind.Claude)
     {
-        view.ShowAddedTab(_service.NewTab(view.Model.Id, cwd));
+        view.ShowAddedTab(_service.NewTab(view.Model.Id, cwd, kind));
+    }
+
+    /// <summary>Opens a new tab of a kind in a window: in its program's own folder, or else in that of the window's selected tab.</summary>
+    /// <param name="view">The window.</param>
+    /// <param name="kind">What runs in the tab.</param>
+    public void NewTab(SessionWindowView view, TabKind kind)
+    {
+        SessionTab? selected = view.Model.SelectedTabId is TabId tabId ? view.Model.FindTab(tabId) : null;
+        NewTab(view, _settings.FixedCwdFor(kind) ?? selected?.Cwd ?? _service.DefaultCwd, kind);
     }
 
     /// <summary>Asks for a directory, then opens a new tab there.</summary>
@@ -764,36 +782,11 @@ internal sealed class WindowCoordinator : ITabVisibility
         }
     }
 
-    /// <summary>Opens a new window with one tab in the default directory.</summary>
-    public void NewWindow()
+    /// <summary>Opens a new window with one tab of a kind, in its program's own folder or else in the default directory.</summary>
+    /// <param name="kind">What runs in the tab.</param>
+    public void NewWindow(TabKind kind = TabKind.Claude)
     {
-        Show(_service.NewWindow(_service.DefaultCwd, WindowBounds.Default));
-    }
-
-    /// <summary>Opens a tab that chats with the local model, in its own folder.</summary>
-    /// <param name="view">The window.</param>
-    public void NewMinistralTab(SessionWindowView view)
-    {
-        view.ShowAddedTab(_service.NewTab(view.Model.Id, _settings.MinistralCwd, TabKind.Ministral));
-    }
-
-    /// <summary>Opens a tab that chats with the local model in a window, asked by Conversations.</summary>
-    /// <param name="windowId">The window.</param>
-    /// <returns>Done, or NoSuchWindow when no open window has this id.</returns>
-    public WindowOutcome NewMinistralTab(WindowId windowId)
-    {
-        if (!_views.TryGetValue(windowId, out SessionWindowView? view))
-        {
-            return WindowOutcome.NoSuchWindow;
-        }
-        NewMinistralTab(view);
-        return WindowOutcome.Done;
-    }
-
-    /// <summary>Opens a new window whose tab chats with the local model.</summary>
-    public void NewMinistralWindow()
-    {
-        Show(_service.NewWindow(_settings.MinistralCwd, WindowBounds.Default, TabKind.Ministral));
+        Show(_service.NewWindow(_settings.FixedCwdFor(kind) ?? _service.DefaultCwd, WindowBounds.Default, kind));
     }
 
     /// <summary>Selects a tab.</summary>

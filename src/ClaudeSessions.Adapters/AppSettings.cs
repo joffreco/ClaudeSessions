@@ -1,3 +1,5 @@
+using ClaudeSessions.Core.Domain;
+
 namespace ClaudeSessions.Adapters;
 
 /// <summary>Settings of the application, read from settings.json; every value has a default.</summary>
@@ -38,6 +40,22 @@ public sealed record AppSettings
 
     /// <summary>WSL folder where a tab that chats with the local model runs, the only one the model may read and write.</summary>
     public string MinistralCwd => WslHome.TrimEnd('/') + "/ministral";
+
+    /// <summary>Gives the WSL path of the launcher of a kind of tab.</summary>
+    /// <param name="kind">The kind of tab.</param>
+    /// <returns>ollama-connector for a tab that chats with the local model, claude-sessions-tab otherwise.</returns>
+    public string LauncherFor(TabKind kind)
+    {
+        return kind == TabKind.Ministral ? MinistralLauncherPath : LauncherPath;
+    }
+
+    /// <summary>Gives the folder where every tab of a kind runs, when its program has one of its own.</summary>
+    /// <param name="kind">The kind of tab.</param>
+    /// <returns>The local model's folder for its tabs; null for Claude Code, which runs in the folder chosen for each tab.</returns>
+    public string? FixedCwdFor(TabKind kind)
+    {
+        return kind == TabKind.Ministral ? MinistralCwd : null;
+    }
 
     /// <summary>Folder where ollama-connector keeps its conversations, one file per session, as Windows sees it.</summary>
     public string MinistralChatsDirectory => WindowsPathOf(MinistralCwd + "/.conversations");

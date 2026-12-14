@@ -578,8 +578,8 @@ internal sealed class SessionWindowView : Window
         menu.Items.Add(MenuItem("Nouvel onglet", "Ctrl+Maj+T", () => TryExecute(AppCommand.NewTab)));
         menu.Items.Add(MenuItem("Nouvel onglet dans…", "Ctrl+Maj+O", () => TryExecute(AppCommand.NewTabIn)));
         menu.Items.Add(MenuItem("Nouvelle fenêtre", "Ctrl+Maj+N", () => TryExecute(AppCommand.NewWindow)));
-        menu.Items.Add(MenuItem("Nouvel onglet Ministral", "", () => _coordinator.NewMinistralTab(this)));
-        menu.Items.Add(MenuItem("Nouvelle fenêtre Ministral", "", _coordinator.NewMinistralWindow));
+        menu.Items.Add(MenuItem("Nouvel onglet Ministral", "", () => _coordinator.NewTab(this, TabKind.Ministral)));
+        menu.Items.Add(MenuItem("Nouvelle fenêtre Ministral", "", () => _coordinator.NewWindow(TabKind.Ministral)));
         menu.Items.Add(MenuItem("Aller à un onglet…", "Ctrl+Maj+P", () => TryExecute(AppCommand.SwitchTab)));
         menu.Items.Add(MenuItem("Rouvrir l'onglet fermé", "Ctrl+Maj+R", () => TryExecute(AppCommand.ReopenClosedTab)));
         menu.Items.Add(new Separator());
@@ -736,7 +736,7 @@ internal sealed class SessionWindowView : Window
     private void AttachTerminal(SessionTab tab)
     {
         TabId tabId = tab.Id;
-        TabTerminal terminal = _coordinator.CreateTerminal(tabId);
+        TabTerminal terminal = _coordinator.CreateTerminal(tabId, tab.Kind);
         terminal.TitleChanged += title => _coordinator.UpdateTitle(this, tabId, title);
         terminal.Exited += exitCode => _coordinator.OnTabExited(this, tabId, exitCode);
         terminal.InputWritten += data => _lifecycle.OnInput(tabId, data);

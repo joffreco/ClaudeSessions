@@ -1,7 +1,7 @@
 using System;
 using System.IO;
 using System.Threading.Tasks;
-using ClaudeSessions.Adapters;
+using ClaudeSessions.Adapters.ClaudeCode;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Tests.Fakes;
 using Xunit;

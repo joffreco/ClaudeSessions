@@ -284,13 +284,13 @@ internal static class EntryView
             foreach (ToolCall call in calls)
             {
                 StackPanel details = Call(call);
-                list.Children.Add(Fold(Icons.Tool, Wording.CallLine(call), StateOf([call]), details, code: true, lead: call.Name));
+                list.Children.Add(Fold(Icons.Tool, Wording.CallLine(call), StateOf([call]), details, code: true, lead: call.Name, note: CostOf([call])));
                 list.Children.Add(details);
             }
             body = list;
         }
         StackPanel group = new() { Margin = new Thickness(0, 2, 0, 6) };
-        group.Children.Add(Fold(Icons.Tool, Wording.CallsHeader(calls), StateOf(calls), body, code: calls.Count == 1, lead: calls.Count == 1 ? calls[0].Name : null));
+        group.Children.Add(Fold(Icons.Tool, Wording.CallsHeader(calls), StateOf(calls), body, code: calls.Count == 1, lead: calls.Count == 1 ? calls[0].Name : null, note: CostOf(calls)));
         group.Children.Add(body);
         panel.Children.Add(group);
         calls.Clear();
@@ -323,11 +323,18 @@ internal static class EntryView
         return block;
     }
 
-    private static Button Fold(string icon, string text, Control? state, Control details, bool code = false, Control? tag = null, string? lead = null)
+    // A note, such as what calls put in the context, goes on a second line under the text.
+    private static Button Fold(string icon, string text, Control? state, Control details, bool code = false, Control? tag = null, string? lead = null, Control? note = null)
     {
         details.IsVisible = false;
         details.Margin = new Thickness(Look.Space4 + Look.Space2, 0, 0, Look.Space2);
-        Grid line = new() { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto,Auto") };
+        Grid line = new() { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto,Auto"), RowDefinitions = new RowDefinitions("Auto,Auto") };
+        if (note is not null)
+        {
+            Grid.SetColumn(note, 2);
+            Grid.SetRow(note, 1);
+            line.Children.Add(note);
+        }
         PathIcon glyph = Icons.Of(icon, 14);
         glyph.Margin = new Thickness(0, 0, Look.Space2 + 2, 0);
         line.Children.Add(glyph);
@@ -377,6 +384,19 @@ internal static class EntryView
             chevron.Data = Geometry.Parse(details.IsVisible ? Icons.ChevronDown : Icons.ChevronRight);
         };
         return button;
+    }
+
+    // What calls put in the model's context, small under their line: dim grey, amber from 2 k estimated tokens, red
+    // from 10 k, so the call that swelled the context stands out. None before a result came back.
+    private static TextBlock? CostOf(IReadOnlyList<ToolCall> calls)
+    {
+        if (ContextCost.Of(calls) is not ContextCost cost)
+        {
+            return null;
+        }
+        string color = cost.Tokens >= 10_000 ? Palette.Critical : cost.Tokens >= 2_000 ? Palette.InlineCode : Palette.Tertiary;
+        return new TextBlock { Text = Wording.CostLine(cost), FontSize = Look.CaptionSize - 1, Margin = new Thickness(0, 1, 0, 0) }
+            .Paint(TextBlock.ForegroundProperty, color);
     }
 
     // The state of calls beside their line: « en cours » in the accent, a failure in red, a green check otherwise.

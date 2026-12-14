@@ -68,8 +68,7 @@ public sealed class WorkspaceConversationTabSource : IConversationTabSource
                 {
                     string cwd = StringOf(tab, "cwd") ?? "";
                     SessionTab saved = new(id, cwd, session, StringOf(tab, "title"));
-                    TabKind kind = StringOf(tab, "kind") == WorkspaceDocumentMapper.MinistralKind ? TabKind.Ministral : TabKind.Claude;
-                    tabs.Add(new ConversationTab(id, saved.DisplayTitle, cwd, session, windowId, window, name, kind));
+                    tabs.Add(new ConversationTab(id, saved.DisplayTitle, cwd, session, windowId, window, name, TabKindCodec.Read(StringOf(tab, "kind"))));
                 }
             }
         }

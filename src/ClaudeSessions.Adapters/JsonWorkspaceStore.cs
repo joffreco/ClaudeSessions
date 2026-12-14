@@ -87,7 +87,9 @@ public sealed class JsonWorkspaceStore : IWorkspaceStore
         }
     }
 
-    // Writes a temporary file and moves it over the previous one, so that a reader never sees half a file.
+    // Writes a temporary file and moves it over the previous one, so that a reader never sees half a file. A workspace
+    // the file already holds is not written again: the save every 30 seconds would else touch the file each time, and
+    // the devices reading it through the bridge would take that for a change.
     private void Write(Workspace workspace)
     {
         string? folder = Path.GetDirectoryName(Path.GetFullPath(_path));
@@ -95,8 +97,13 @@ public sealed class JsonWorkspaceStore : IWorkspaceStore
         {
             Directory.CreateDirectory(folder);
         }
+        string json = JsonSerializer.Serialize(WorkspaceDocumentMapper.ToDocument(workspace), SerializerOptions);
+        if (File.Exists(_path) && File.ReadAllText(_path) == json)
+        {
+            return;
+        }
         string temporary = _path + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(WorkspaceDocumentMapper.ToDocument(workspace), SerializerOptions));
+        File.WriteAllText(temporary, json);
         File.Move(temporary, _path, true);
     }
 

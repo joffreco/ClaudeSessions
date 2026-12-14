@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -37,7 +38,16 @@ public sealed class BridgeServer : IDisposable
     /// <summary>Largest image a device may save.</summary>
     public const int MaxImageBytes = 20 * 1024 * 1024;
 
+    /// <summary>Most files one watch follows.</summary>
+    public const int MaxWatchedFiles = 64;
+
     private const int MaxRequestsInFlight = 16;
+
+    private static readonly TimeSpan MaxWatchWait = TimeSpan.FromSeconds(30);
+
+    // How often a watch looks at its files: each look costs the computer a few file system calls per file, where the
+    // device used to read them all through the network every second.
+    private static readonly TimeSpan WatchPeriod = TimeSpan.FromMilliseconds(500);
 
     // The images Claude Code reads, and that ImagePrompt.SameMessage recognizes as image paths in a message.
     private static readonly string[] ImageExtensions = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
@@ -188,6 +198,7 @@ public sealed class BridgeServer : IDisposable
         await using StreamWriter writer = new(tls, Utf8, leaveOpen: true);
         using SemaphoreSlim writing = new(1, 1);
         using SemaphoreSlim inFlight = new(MaxRequestsInFlight, MaxRequestsInFlight);
+        using WatchSlot watches = new();
         while (await reader.ReadLineAsync(_stop.Token).ConfigureAwait(false) is string line)
         {
             BridgeRequest? request = JsonSerializer.Deserialize<BridgeRequest>(line);
@@ -195,12 +206,14 @@ public sealed class BridgeServer : IDisposable
             {
                 continue;
             }
+            // A newer watch ends the one before at once, so that a device watching other files holds one request.
+            CancellationToken watch = request.Operation == BridgeOperations.Watch ? watches.Replace(_stop.Token) : default;
             await inFlight.WaitAsync(_stop.Token).ConfigureAwait(false);
             _ = Task.Run(async () =>
             {
                 try
                 {
-                    string answer = JsonSerializer.Serialize(await HandleAsync(request).ConfigureAwait(false));
+                    string answer = JsonSerializer.Serialize(await HandleAsync(request, watch).ConfigureAwait(false));
                     await writing.WaitAsync(_stop.Token).ConfigureAwait(false);
                     try
                     {
@@ -234,7 +247,7 @@ public sealed class BridgeServer : IDisposable
         }
     }
 
-    private async Task<BridgeResponse> HandleAsync(BridgeRequest request)
+    private async Task<BridgeResponse> HandleAsync(BridgeRequest request, CancellationToken watch)
     {
         BridgeResponse refused = new(request.Id) { Error = "refused" };
         try
@@ -253,6 +266,8 @@ public sealed class BridgeServer : IDisposable
                 case BridgeOperations.Image when _images is BridgeImages images && request.Data is { Length: > 0 and <= MaxImageBytes } data
                     && request.Name?.TrimStart('.').ToLowerInvariant() is string extension && ImageExtensions.Contains(extension):
                     return new BridgeResponse(request.Id) { Path = new LocalImageDrop(images).Save(data, extension) };
+                case BridgeOperations.Watch when request.Files is { Length: > 0 and <= MaxWatchedFiles } files && files.All(file => IsReadable(file.Path)):
+                    return new BridgeResponse(request.Id) { Changed = await WatchAsync(files, TimeSpan.FromMilliseconds(request.WaitMilliseconds), watch).ConfigureAwait(false) };
                 default:
                     return refused;
             }
@@ -269,6 +284,47 @@ public sealed class BridgeServer : IDisposable
         return slice is null
             ? new BridgeResponse(id) { Exists = false }
             : new BridgeResponse(id) { Exists = true, Offset = slice.Offset, Size = slice.Size, LastWrite = slice.LastWrite, Data = slice.Data };
+    }
+
+    // Whether a file left the state the device read, looked at every WatchPeriod until the wait ends or a newer watch
+    // takes over.
+    private async Task<bool> WatchAsync(WatchedFile[] files, TimeSpan wait, CancellationToken replaced)
+    {
+        DateTimeOffset end = DateTimeOffset.UtcNow + (wait < TimeSpan.Zero ? TimeSpan.Zero : wait > MaxWatchWait ? MaxWatchWait : wait);
+        while (true)
+        {
+            if (files.Any(Differs))
+            {
+                return true;
+            }
+            TimeSpan left = end - DateTimeOffset.UtcNow;
+            if (left <= TimeSpan.Zero)
+            {
+                return false;
+            }
+            try
+            {
+                await Task.Delay(left < WatchPeriod ? left : WatchPeriod, replaced).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+        }
+    }
+
+    private bool Differs(WatchedFile file)
+    {
+        try
+        {
+            FileSlice? now = _files.Read(file.Path, 0, 0);
+            return now is null ? file.Exists : !file.Exists || now.Size != file.Size || now.LastWrite != file.LastWrite;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // A file being replaced cannot be opened for a moment: the next look sees it.
+            return false;
+        }
     }
 
     private bool IsReadable(string path)
@@ -304,4 +360,36 @@ public sealed class BridgeServer : IDisposable
     }
 
     private sealed record Failures(int Count, DateTimeOffset Last);
+
+    // The watch under way on one connection.
+    private sealed class WatchSlot : IDisposable
+    {
+        private readonly object _gate = new();
+        private CancellationTokenSource? _current;
+
+        // Ends the watch under way and gives the token of the next one.
+        public CancellationToken Replace(CancellationToken stop)
+        {
+            CancellationTokenSource next = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            CancellationTokenSource? before;
+            lock (_gate)
+            {
+                before = _current;
+                _current = next;
+            }
+            before?.Cancel();
+            before?.Dispose();
+            return next.Token;
+        }
+
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                _current?.Cancel();
+                _current?.Dispose();
+                _current = null;
+            }
+        }
+    }
 }

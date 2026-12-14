@@ -71,8 +71,15 @@ public sealed record ConversationServices(
     public static ConversationServices Remote(BridgeConnection connection, BridgeRoots roots, string? snapshotFolder = null)
     {
         TranscriptSnapshots? snapshots = snapshotFolder is null ? null : new TranscriptSnapshots(snapshotFolder);
-        return Of(roots, new RemoteFileAccess(connection), new RemoteSessionCommands(connection), snapshots) with { Images = new RemoteImageDrop(connection) };
+        RemoteFileAccess files = new(connection);
+        return Of(roots, files, new RemoteSessionCommands(connection), snapshots) with { Images = new RemoteImageDrop(connection), Changes = files };
     }
+
+    /// <summary>
+    /// Gets the changes of the files read, through the bridge; null where the files are this computer's own, whose
+    /// reads cost little.
+    /// </summary>
+    public IFileChanges? Changes { get; init; }
 
     private static ConversationServices Of(BridgeRoots roots, IFileAccess files, ISessionCommands commands, TranscriptSnapshots? snapshots = null)
     {

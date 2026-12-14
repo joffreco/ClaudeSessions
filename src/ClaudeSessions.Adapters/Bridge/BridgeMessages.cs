@@ -19,7 +19,20 @@ internal static class BridgeOperations
 
     /// <summary>Saves an image sent with a message in the session images folder, the only write of the bridge.</summary>
     public const string Image = "image";
+
+    /// <summary>
+    /// Answers once one of the files, as the device last read them, is no longer so, or after the wait asked; a newer
+    /// watch of the same connection ends the one before, unchanged.
+    /// </summary>
+    public const string Watch = "watch";
 }
+
+/// <summary>A file as a device last read it, for <see cref="BridgeOperations.Watch"/>.</summary>
+/// <param name="Path">The file.</param>
+/// <param name="Exists">Whether it existed.</param>
+/// <param name="Size">Its size.</param>
+/// <param name="LastWrite">When it was last written.</param>
+internal sealed record WatchedFile(string Path, bool Exists, long Size, DateTimeOffset LastWrite);
 
 /// <summary>A request of a device to the bridge, one JSON line.</summary>
 /// <param name="Id">Chosen by the device, repeated in the answer, so that requests can overlap.</param>
@@ -46,6 +59,12 @@ internal sealed record BridgeRequest(long Id, string Operation)
 
     /// <summary>Gets the image's bytes, for <see cref="BridgeOperations.Image"/>, whose <see cref="Name"/> holds the extension.</summary>
     public byte[]? Data { get; init; }
+
+    /// <summary>Gets the files to watch, for <see cref="BridgeOperations.Watch"/>.</summary>
+    public WatchedFile[]? Files { get; init; }
+
+    /// <summary>Gets the longest wait in milliseconds, for <see cref="BridgeOperations.Watch"/>.</summary>
+    public int WaitMilliseconds { get; init; }
 }
 
 /// <summary>The answer of the bridge to a request, one JSON line.</summary>
@@ -78,4 +97,7 @@ internal sealed record BridgeResponse(long Id)
 
     /// <summary>Gets the answer line of a command; null when it was left unanswered.</summary>
     public string? Answer { get; init; }
+
+    /// <summary>Gets a value indicating whether a watched file changed, for <see cref="BridgeOperations.Watch"/>.</summary>
+    public bool Changed { get; init; }
 }

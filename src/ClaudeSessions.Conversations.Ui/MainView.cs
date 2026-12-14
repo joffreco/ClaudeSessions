@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -20,6 +21,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using ClaudeSessions.Adapters;
 using ClaudeSessions.Adapters.Consignes;
+using ClaudeSessions.Adapters.Files;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Transcripts.Application;
 using ClaudeSessions.Core.Transcripts.Domain;
@@ -101,6 +103,23 @@ public sealed class MainView : UserControl
     private readonly TextBlock _statusLine = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 2, 0, 0), FontFamily = Palette.CodeFont, IsVisible = false };
     private readonly DispatcherTimer _tabsTimer = new() { Interval = TabsPeriod };
     private readonly DispatcherTimer _conversationTimer = new() { Interval = ConversationPeriod };
+    // Through the bridge, each read costs the phone's processor and network: the files are read again only once the
+    // bridge says one changed (Changes.WaitAsync), and at the end of each quiet wait. A bridge that cannot watch
+    // gets them read every second while they change, and every few seconds once they have been still a while.
+    private static readonly TimeSpan WatchWait = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan UnsupportedRetry = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan StillAfter = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan StillConversationPeriod = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan StillTabsPeriod = TimeSpan.FromSeconds(9);
+    // A timer tick comes a little early or late: a read is due a little before its period has quite passed.
+    private static readonly TimeSpan TickSlack = TimeSpan.FromMilliseconds(200);
+    private Action? _stopWatching;
+    private bool _watched;
+    private bool _conversationDue = true;
+    private bool _tabsDue = true;
+    private DateTimeOffset _conversationReadAt;
+    private DateTimeOffset _tabsReadAt;
+    private TaskCompletionSource? _conversationRead;
     // The consignes of the selected tab's window, read every few seconds for the count on their button, and shown
     // above the messages, in a row the splitter resizes, once opened.
     private readonly DispatcherTimer _consignesTimer = new() { Interval = TimeSpan.FromSeconds(3) };
@@ -245,12 +264,24 @@ public sealed class MainView : UserControl
         };
         Grid.SetColumn(_conversationPane, 2);
         _layout.Children.Add(_conversationPane);
-        _tabsTimer.Tick += async (_, _) => await RefreshTabsAsync().ConfigureAwait(true);
+        _tabsTimer.Tick += async (_, _) =>
+        {
+            if (!IsDue(ref _tabsDue, ref _tabsReadAt, TabsPeriod, StillTabsPeriod))
+            {
+                return;
+            }
+            await RefreshTabsAsync().ConfigureAwait(true);
+        };
         _conversationTimer.Tick += async (_, _) =>
         {
+            if (!IsDue(ref _conversationDue, ref _conversationReadAt, ConversationPeriod, StillConversationPeriod))
+            {
+                return;
+            }
             await RefreshConversationAsync().ConfigureAwait(true);
             await RefreshTabStatesAsync().ConfigureAwait(true);
             await RefreshPromptCardAsync().ConfigureAwait(true);
+            _conversationRead?.TrySetResult();
         };
         _consignesTimer.Tick += async (_, _) => await RefreshConsignesAsync().ConfigureAwait(true);
         SizeChanged += (_, e) => ApplyWidth(e.NewSize.Width);
@@ -319,6 +350,87 @@ public sealed class MainView : UserControl
         }
     }
 
+    // Whether a timer's reads are due: always on this computer's own files; once the bridge said a file changed, or
+    // its wait ended, while it watches; else every period while the files change, and every still period once they
+    // have stayed the same a while.
+    private bool IsDue(ref bool signalled, ref DateTimeOffset readAt, TimeSpan period, TimeSpan stillPeriod)
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        bool due = _services?.Changes is not IFileChanges changes ? true
+            : _watched ? signalled
+            : now - readAt >= (now - changes.LastChange < StillAfter ? period : stillPeriod) - TickSlack;
+        if (due)
+        {
+            signalled = false;
+            readAt = now;
+        }
+        return due;
+    }
+
+    private void StartWatching()
+    {
+        if (_services?.Changes is not IFileChanges changes || _stopWatching is not null)
+        {
+            return;
+        }
+        CancellationTokenSource stop = new();
+        _stopWatching = () =>
+        {
+            stop.Cancel();
+            stop.Dispose();
+        };
+        _ = WatchAsync(changes, stop.Token);
+    }
+
+    private void StopWatching()
+    {
+        _stopWatching?.Invoke();
+        _stopWatching = null;
+        _watched = false;
+    }
+
+    // Marks the reads due each time the bridge says a file changed, or its wait passed quietly, then waits for the
+    // conversation to be read again before the next watch, which would else answer at once from what was read before.
+    private async Task WatchAsync(IFileChanges changes, CancellationToken stop)
+    {
+        _watched = true;
+        try
+        {
+            while (true)
+            {
+                FileChange change;
+                try
+                {
+                    change = await changes.WaitAsync(WatchWait, stop).ConfigureAwait(true);
+                }
+                catch (IOException)
+                {
+                    // Unreachable: the timers read at their own pace, and show it, until the bridge answers again.
+                    _watched = false;
+                    await Task.Delay(TabsPeriod, stop).ConfigureAwait(true);
+                    _watched = true;
+                    continue;
+                }
+                if (change == FileChange.Unsupported)
+                {
+                    // An older ClaudeSessions: the timers read at their own pace; it may be updated meanwhile.
+                    _watched = false;
+                    await Task.Delay(UnsupportedRetry, stop).ConfigureAwait(true);
+                    _watched = true;
+                    continue;
+                }
+                TaskCompletionSource read = new();
+                _conversationRead = read;
+                _conversationDue = true;
+                _tabsDue = true;
+                await read.Task.WaitAsync(stop).ConfigureAwait(true);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
     // Out of sight on a phone, nothing is read: the reads every second through the bridge kept the mobile radio
     // and the processor busy for an app nobody was looking at. Back in sight, everything is read at once.
     private void SuspendPolling()
@@ -326,6 +438,7 @@ public sealed class MainView : UserControl
         _tabsTimer.Stop();
         _conversationTimer.Stop();
         _consignesTimer.Stop();
+        StopWatching();
     }
 
     private void ResumePolling()
@@ -336,6 +449,7 @@ public sealed class MainView : UserControl
         }
         _tabsTimer.Start();
         _conversationTimer.Start();
+        StartWatching();
         _ = RefreshTabsAsync();
         _ = RefreshConversationAsync();
         _ = RefreshTabStatesAsync();
@@ -377,6 +491,7 @@ public sealed class MainView : UserControl
         ApplyWidth(Bounds.Width);
         _tabsTimer.Start();
         _conversationTimer.Start();
+        StartWatching();
         await RefreshTabsAsync().ConfigureAwait(true);
         StartConsignes();
     }

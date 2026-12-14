@@ -33,6 +33,29 @@ public sealed class JsonWorkspaceStoreTests
         Assert.Equal((closed.Tab.Id, closed.WindowId, closed.ClosedAt), (loaded.ClosedTabs[0].Tab.Id, loaded.ClosedTabs[0].WindowId, loaded.ClosedTabs[0].ClosedAt));
     }
 
+    /// <summary>
+    /// A save that changes nothing leaves the file as it was, so that a device reading it through the bridge sees no
+    /// change; a save that changes something writes it.
+    /// </summary>
+    [Fact]
+    public void Leaves_the_file_alone_when_nothing_changed()
+    {
+        using TempFolder folder = new();
+        string path = folder.File("workspace.json");
+        JsonWorkspaceStore store = new(path);
+        SessionWindow window = TestData.Window(WindowStatus.Open, TestData.Tab());
+        store.Save(new Workspace([window], []));
+        System.DateTime old = new(2020, 1, 1, 0, 0, 0, System.DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(path, old);
+
+        store.Save(new Workspace([window], []));
+        Assert.Equal(old, File.GetLastWriteTimeUtc(path));
+
+        window.Rename("Safety plan");
+        store.Save(new Workspace([window], []));
+        Assert.NotEqual(old, File.GetLastWriteTimeUtc(path));
+    }
+
     /// <summary>A window's name loads back; a window without one loads without one.</summary>
     [Fact]
     public void Loads_back_the_names_of_the_windows()

@@ -73,6 +73,35 @@ public sealed class BridgeTests : IDisposable
         Assert.Null(files.Read(Path.Combine(_roots.StatusLines, "absent.txt"), 0, 100));
     }
 
+    /// <summary>
+    /// The bridge answers a watch as soon as a file the device read changes, or appears, and only after the wait while
+    /// nothing changes; a re-read that finds the file other than before moves the last change.
+    /// </summary>
+    [Fact]
+    public async Task Tells_the_device_when_a_file_it_read_changes()
+    {
+        string status = _home.Write("session-status/" + Session + ".txt", "Opus | 42%");
+        string absent = Path.Combine(_roots.SessionRecords, Tab + ".request.json");
+        using BridgeConnection connection = Connect();
+        RemoteFileAccess files = new(connection);
+        files.Read(status, 0, 100);
+        Assert.Null(files.Read(absent, 0, 100));
+        DateTimeOffset start = files.LastChange;
+
+        Assert.Equal(FileChange.Quiet, await files.WaitAsync(TimeSpan.FromSeconds(1), default));
+
+        Task<FileChange> waiting = files.WaitAsync(TimeSpan.FromSeconds(20), default);
+        await Task.Delay(300);
+        _home.Write("session-status/" + Session + ".txt", "Opus | 43% plus long");
+        Assert.Equal(FileChange.Changed, await waiting.WaitAsync(TimeSpan.FromSeconds(10)));
+        files.Read(status, 0, 100);
+        Assert.True(files.LastChange > start);
+
+        waiting = files.WaitAsync(TimeSpan.FromSeconds(20), default);
+        _home.Write($"session-tabs/{Tab}.request.json", "{}");
+        Assert.Equal(FileChange.Changed, await waiting.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
     /// <summary>The device reads the conversations of the Ollama tabs, and nothing else of their workspace.</summary>
     [Fact]
     public async Task Reads_the_ollama_conversations_only()

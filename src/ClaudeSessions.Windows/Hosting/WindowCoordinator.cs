@@ -674,7 +674,7 @@ internal sealed class WindowCoordinator : ITabVisibility
     /// <returns>A terminal that runs nothing yet.</returns>
     public TabTerminal CreateTerminal(TabId tabId, TabKind kind)
     {
-        TabTerminal terminal = new(_settings.FontFamily, _zoom.Size, () => AppTheme.IsDark, ChromePalette.SelectedTab, SessionScreenReaders.Of(kind));
+        TabTerminal terminal = new(_settings.FontFamily, _zoom.Size, () => AppTheme.IsDark, ChromePalette.SelectedTab, SessionScreenReaders.Of(kind), TabKindTraits.Of(kind).CanRefuseFilledField);
         _host.Attach(tabId, terminal);
         Lifecycle.Register(tabId);
         return terminal;

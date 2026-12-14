@@ -2366,6 +2366,13 @@ public sealed class MainView : UserControl
             await RewindAsync(null).ConfigureAwait(true);
             return;
         }
+        // The transcript shows a question or a plan waiting: Enter would answer it with the message, even when the
+        // hook did not offer it. The draft stays in the field.
+        if (_shownAwaits)
+        {
+            _status.Text = Wording.QuestionWaits;
+            return;
+        }
         bool follow = false;
         _sending = true;
         _send.IsEnabled = false;

@@ -47,6 +47,7 @@ public sealed class TabTerminal : Border
     private readonly string _fontFamily;
     private readonly Func<bool> _isDark;
     private readonly ISessionScreenReader _reader;
+    private readonly bool _readsField;
     private short _fontSize;
     private TerminalControl? _control;
     private TerminalControl? _connectedControl;
@@ -70,12 +71,15 @@ public sealed class TabTerminal : Border
     /// <param name="isDark">Tells whether the dark mode is in force, read at each launch and each repaint.</param>
     /// <param name="background">Background shown around and before the control; a brush the app repaints follows the mode.</param>
     /// <param name="reader">Reads the screen of the program the tab runs.</param>
-    public TabTerminal(string fontFamily, short fontSize, Func<bool> isDark, Brush background, ISessionScreenReader reader)
+    /// <param name="readsField">True when the reader finds the program's field on the screen, so that a message is
+    /// refused while none shows; false for a program whose screen is not read.</param>
+    public TabTerminal(string fontFamily, short fontSize, Func<bool> isDark, Brush background, ISessionScreenReader reader, bool readsField)
     {
         _fontFamily = fontFamily;
         _fontSize = fontSize;
         _isDark = isDark;
         _reader = reader;
+        _readsField = readsField;
         Background = background;
         IsVisibleChanged += (_, _) => RedrawIfPending();
     }
@@ -219,12 +223,13 @@ public sealed class TabTerminal : Border
     /// follows once the session has stopped drawing, since Claude Code loses an Enter that comes while it turns
     /// the path of a pasted image into an attachment. A slash command or a ! command on one line is typed key by
     /// key, as Claude Code only recognises them typed, and submitted at once. Nothing is typed into a field that
-    /// already holds text, which the message would join; and the field must be empty once Enter is pressed, else
+    /// already holds text, which the message would join, nor while no field shows, as when a question of the program
+    /// waits and Enter would answer it with the message; and the field must be empty once Enter is pressed, else
     /// Enter is pressed once more, then the message is said not submitted.
     /// </summary>
     /// <param name="text">The message.</param>
     /// <param name="trace">Told each step, for the journal of the messages sent; the last step gives what the terminal showed.</param>
-    /// <returns>Sent, NotRunning, FieldNotEmpty or NotSubmitted.</returns>
+    /// <returns>Sent, NotRunning, FieldNotEmpty, NoField or NotSubmitted.</returns>
     public async Task<PromptOutcome> SubmitPromptAsync(string text, Action<string>? trace = null)
     {
         if (!IsRunning || _connection is not ConPtyConnection connection)
@@ -232,14 +237,26 @@ public sealed class TabTerminal : Border
             return PromptOutcome.NotRunning;
         }
         string? before = PromptField();
+        if (before is null && _readsField)
+        {
+            // The screen may be caught in the middle of a redraw: read it again once the session stops drawing.
+            trace?.Invoke("no field on screen; waiting for the screen to settle");
+            await WaitForQuietAsync(SubmitMaxWait).ConfigureAwait(true);
+            if (!ReferenceEquals(_connection, connection) || !IsRunning)
+            {
+                return PromptOutcome.NotRunning;
+            }
+            before = PromptField();
+            if (before is null)
+            {
+                trace?.Invoke("refused: still no field on screen: " + ScreenEnd());
+                return PromptOutcome.NoField;
+            }
+        }
         if (before is { Length: > 0 })
         {
             trace?.Invoke("refused: the field already holds " + Quote(before));
             return PromptOutcome.FieldNotEmpty;
-        }
-        if (before is null)
-        {
-            trace?.Invoke("no field on screen");
         }
         string message = text.Replace("\r\n", "\n", StringComparison.Ordinal);
         bool typed = !message.Contains('\n', StringComparison.Ordinal) && (message.StartsWith('/') || message.StartsWith('!'));

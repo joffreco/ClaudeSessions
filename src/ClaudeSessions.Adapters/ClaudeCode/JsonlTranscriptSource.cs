@@ -211,8 +211,9 @@ public sealed class JsonlTranscriptSource : ITranscriptSource
             {
                 session = Continued(session);
                 // Before a first whole read, the end of the file tells whether the session went on elsewhere: an
-                // old transcript of tens of megabytes is then never read at all.
-                for (int hop = 0; !cache.ContainsKey(session) && hop < MaxContinuations && EndsContinued(session) is SessionId moved && moved != session; hop++)
+                // old transcript of tens of megabytes is then never read at all. Not to a session that has no
+                // transcript yet, as one the view of the agents opens: the old one is read until the new one is written.
+                for (int hop = 0; !cache.ContainsKey(session) && hop < MaxContinuations && EndsContinued(session) is SessionId moved && moved != session && Find(moved) is not null; hop++)
                 {
                     _continuations[session] = moved;
                     session = moved;
@@ -229,8 +230,9 @@ public sealed class JsonlTranscriptSource : ITranscriptSource
                 }
                 Cached? cached = Log(session, cache, open);
                 // A session carried on in a new one, as an automatic compaction does, ends with a continued-in
-                // line: the new one is read instead, and the old one, no longer written, leaves the memory.
-                for (int hop = 0; cached?.Log.ContinuedIn is SessionId next && next != session && hop < MaxContinuations; hop++)
+                // line: the new one is read instead, once its transcript exists, and the old one, no longer written,
+                // leaves the memory.
+                for (int hop = 0; cached?.Log.ContinuedIn is SessionId next && next != session && hop < MaxContinuations && Find(next) is not null; hop++)
                 {
                     _continuations[session] = next;
                     cache.Remove(session);

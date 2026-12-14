@@ -29,4 +29,10 @@ public enum PromptOutcome
 
     /// <summary>Claude works, and what was asked would have interrupted it; nothing was done.</summary>
     Busy,
+
+    /// <summary>
+    /// The field of Claude Code shows nowhere on the screen, as while a question or a menu waits, which Enter would
+    /// answer with the message; nothing was typed.
+    /// </summary>
+    NoField,
 }

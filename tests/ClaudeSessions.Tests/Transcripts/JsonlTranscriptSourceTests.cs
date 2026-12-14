@@ -356,6 +356,25 @@ public sealed class JsonlTranscriptSourceTests
         Assert.Equal(["Après la compaction"], (await reading.ReadAsync(Session))!.Entries.Select(Describe));
     }
 
+    /// <summary>
+    /// A session continued in one that has no transcript yet, as when the view of the agents opens one, stays shown
+    /// until the new transcript is written, before the first read and while it is read.
+    /// </summary>
+    [Fact]
+    public async Task Waits_for_the_transcript_of_the_session_continued_in()
+    {
+        SessionId next = new(Guid.Parse("bbbbbbbb-0000-0000-0000-000000000002"));
+        string continued = Line(new { type = "continued-in", sessionId = Session.ToString(), continuedInSessionId = next.ToString() });
+        using TempFolder folder = new();
+        Write(folder, Prompt("p1", null, "Avant les agents"), continued);
+        JsonlTranscriptSource source = new(folder.Path);
+
+        Assert.Equal(["Avant les agents"], (await source.ReadAsync(Session))!.Entries.Select(Describe));
+        Assert.Equal(["Avant les agents"], (await source.ReadAsync(Session))!.Entries.Select(Describe));
+        folder.Write($"-home-joff-Sources/{next}.jsonl", Prompt("q1", null, "Après les agents") + "\n");
+        Assert.Equal(["Après les agents"], (await source.ReadAsync(Session))!.Entries.Select(Describe));
+    }
+
     private const int TranscriptLineParserCap = 20_000;
 
     // Serves at most a few bytes per read, as a remote file read in small pieces would.

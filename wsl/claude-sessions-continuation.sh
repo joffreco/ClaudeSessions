@@ -16,7 +16,10 @@ follow_continuation() {
   last=$(tail -c 4096 "$path" 2>/dev/null | tail -n 1)
   [ "$(printf '%s' "$last" | jq -r 'select(.type == "continued-in") | .continuedInSessionId // ""' 2>/dev/null)" = "$session" ] || return 1
   # ClaudeSessions watches the records: the tab follows, its terminal resumes this session next time, and
-  # Conversations reads its transcript and status line.
+  # Conversations reads its transcript and status line. Not before the new session's transcript exists, as when
+  # the view of the agents opens a session that has written nothing yet: Conversations would find no conversation.
+  # The status line, which refreshes all the time, rewrites the record once it does.
+  [ -f "$(printf '%s' "$input" | jq -r '.transcript_path // ""' 2>/dev/null)" ] || return 0
   tmp=$(mktemp "$tabs/.tmp.XXXXXX") || return 0
   # The status line's cwd follows the shell's cd: its project folder, when it gives one, is where the session began.
   if printf '%s' "$input" | jq --arg tab "$tab" '{tab_id: $tab, session_id, cwd: (.workspace.project_dir // .cwd), transcript_path}' > "$tmp" 2>/dev/null; then

@@ -278,6 +278,9 @@ internal static class Wording
             : string.Create(French, $"{duration.Seconds} s");
     }
 
+    /// <summary>Why a message is kept while the transcript shows a question or a plan waiting for the user.</summary>
+    public const string QuestionWaits = "Claude attend ta réponse à une question : réponds-y (carte ci-dessus ou bouton Terminal), puis renvoie le message. Rien n'a été envoyé.";
+
     /// <summary>What became of a message sent to a session.</summary>
     /// <param name="outcome">The outcome.</param>
     /// <returns>A sentence.</returns>
@@ -293,6 +296,7 @@ internal static class Wording
             PromptOutcome.FieldNotEmpty => "Le champ de saisie du terminal contient déjà du texte, que ton message aurait rejoint : rien n'a été envoyé. Vide-le (bouton Terminal), puis renvoie le message.",
             PromptOutcome.NotSubmitted => "Ton message a été tapé dans le terminal, mais il n'est pas parti : il est resté dans le champ de saisie. Regarde le bouton Terminal.",
             PromptOutcome.NoSuchTab => "Cet onglet n'est plus ouvert dans ClaudeSessions.",
+            PromptOutcome.NoField => "Le champ de saisie de Claude n'apparaît pas dans le terminal : une question ou un menu attend sans doute ta réponse. Rien n'a été envoyé ; réponds-y (bouton Terminal), puis renvoie le message.",
             _ => "ClaudeSessions ne répond pas : vérifie qu'il est ouvert et à jour.",
         };
     }

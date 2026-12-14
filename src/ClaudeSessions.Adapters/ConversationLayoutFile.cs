@@ -7,8 +7,9 @@ using ClaudeSessions.Core.Transcripts.Interfaces;
 namespace ClaudeSessions.Adapters;
 
 /// <summary>
-/// Keeps how the user left the Conversations window in a small JSON file, <c>{"Zoom": 1.2, "ListWidth": 320}</c>; a
-/// file written before the list width was kept has the zoom alone.
+/// Keeps how the user left the Conversations window in a small JSON file,
+/// <c>{"Zoom": 1.2, "ListWidth": 320, "LocalModel": true}</c>; a file written before the list width was kept has the
+/// zoom alone, and one written before the local model's choice has none, which leaves it off.
 /// </summary>
 /// <param name="path">The file.</param>
 public sealed class ConversationLayoutFile(string path) : IConversationLayoutStore
@@ -21,7 +22,8 @@ public sealed class ConversationLayoutFile(string path) : IConversationLayoutSto
             PreferencesDocument? document = JsonSerializer.Deserialize<PreferencesDocument>(File.ReadAllText(path));
             return new ConversationLayout(
                 document?.Zoom ?? ConversationLayout.Default.Zoom,
-                document?.ListWidth ?? ConversationLayout.Default.ListWidth).Normalized();
+                document?.ListWidth ?? ConversationLayout.Default.ListWidth,
+                document?.LocalModel ?? false).Normalized();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -36,12 +38,12 @@ public sealed class ConversationLayoutFile(string path) : IConversationLayoutSto
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonSerializer.Serialize(new PreferencesDocument(kept.Zoom, kept.ListWidth)));
+            File.WriteAllText(path, JsonSerializer.Serialize(new PreferencesDocument(kept.Zoom, kept.ListWidth, kept.LocalModel)));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
         }
     }
 
-    private sealed record PreferencesDocument(double? Zoom, double? ListWidth);
+    private sealed record PreferencesDocument(double? Zoom, double? ListWidth, bool? LocalModel);
 }

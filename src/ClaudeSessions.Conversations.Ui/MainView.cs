@@ -59,6 +59,8 @@ public sealed class MainView : UserControl
     private double _zoom = ConversationLayout.Default.Zoom;
     private double? _pinchStart;
     private double _listWidth = ConversationLayout.Default.ListWidth;
+    // Whether the menu offers the local model's tabs: off on a computer that has none, such as the owner's work one.
+    private bool _localModel = ConversationLayout.Default.LocalModel;
     // The windows whose tabs the list hides, and each window's header, painted with its hidden tabs' colors.
     private readonly HashSet<WindowId> _foldedWindows = [];
     private readonly List<WindowMarks> _windowMarks = [];
@@ -369,6 +371,7 @@ public sealed class MainView : UserControl
         {
             ConversationLayout kept = preferences.Load();
             _listWidth = kept.ListWidth;
+            _localModel = kept.LocalModel;
             ApplyZoom(kept.Zoom);
         }
         ApplyWidth(Bounds.Width);
@@ -594,8 +597,11 @@ public sealed class MainView : UserControl
         flyout.Items.Add(MenuEntry("Nouvel onglet", tab is not null, () => _ = RunWindowCommandAsync(services => services.Commands.OpenTabAsync(tab!.WindowId))));
         flyout.Items.Add(MenuEntry("Nouvelle fenêtre", true, () => _ = RunWindowCommandAsync(services => services.Commands.OpenWindowAsync())));
         string ollama = TabKindTraits.Ollama.ProgramName;
-        flyout.Items.Add(MenuEntry("Nouvel onglet " + ollama, tab is not null, () => _ = RunWindowCommandAsync(services => services.Commands.OpenTabAsync(tab!.WindowId, TabKind.Ollama))));
-        flyout.Items.Add(MenuEntry("Nouvelle fenêtre " + ollama, true, () => _ = RunWindowCommandAsync(services => services.Commands.OpenWindowAsync(TabKind.Ollama))));
+        if (_localModel)
+        {
+            flyout.Items.Add(MenuEntry("Nouvel onglet " + ollama, tab is not null, () => _ = RunWindowCommandAsync(services => services.Commands.OpenTabAsync(tab!.WindowId, TabKind.Ollama))));
+            flyout.Items.Add(MenuEntry("Nouvelle fenêtre " + ollama, true, () => _ = RunWindowCommandAsync(services => services.Commands.OpenWindowAsync(TabKind.Ollama))));
+        }
         flyout.Items.Add(new Separator());
         flyout.Items.Add(MenuEntry("Afficher le terminal", tab is not null, () => _ = OpenTerminalAsync()));
         flyout.Items.Add(MenuEntry("Écrire à la session", tab is not null, () =>
@@ -610,6 +616,14 @@ public sealed class MainView : UserControl
             flyout.Items.Add(MenuEntry("Ouvrir ClaudeSessions", true, () => Launch(AppPaths.ClaudeSessionsExecutable)));
         }
         flyout.Items.Add(MenuEntry("Réveiller les sessions de ClaudeSessions", true, () => _ = RunWindowCommandAsync(services => services.Commands.WakeAllAsync())));
+        MenuItem localModel = MenuEntry("Modèle local (" + ollama + ")", true, () =>
+        {
+            _localModel = !_localModel;
+            SavePreferences();
+        });
+        localModel.ToggleType = MenuItemToggleType.CheckBox;
+        localModel.IsChecked = _localModel;
+        flyout.Items.Add(localModel);
         if (OperatingSystem.IsWindows())
         {
             flyout.Items.Add(MenuEntry("Consignes", true, () =>
@@ -1082,7 +1096,7 @@ public sealed class MainView : UserControl
 
     private void SavePreferences()
     {
-        _services?.Layout?.Save(new ConversationLayout(_zoom, _listWidth));
+        _services?.Layout?.Save(new ConversationLayout(_zoom, _listWidth, _localModel));
     }
 
     // Side by side when there is room; one pane at a time on a narrow screen.

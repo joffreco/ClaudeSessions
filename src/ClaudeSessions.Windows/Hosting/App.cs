@@ -78,7 +78,7 @@ internal sealed class App : Application, IDisposable
         WslTabActivityProbe probe = new(settings.WslExecutable, commandLine);
         IdleSuspensionService sleep = new(preferences, probe, TimeProvider.System);
         OutdatedTabSleep outdated = new(preferences, probe, TimeProvider.System);
-        _coordinator = new WindowCoordinator(service, commandLine, settings, zoom, wheel, sleep, outdated, _tabStates, new StatusLineFiles(settings.StatusLinesDirectory));
+        _coordinator = new WindowCoordinator(service, commandLine, settings, zoom, wheel, sleep, outdated, new LocalModelSwitch(preferences), _tabStates, new StatusLineFiles(settings.StatusLinesDirectory));
         _keyboard = new KeyboardRouter(wheel, _coordinator.ClearBadges);
         _coordinator.Start();
         WindowCoordinator coordinator = _coordinator;

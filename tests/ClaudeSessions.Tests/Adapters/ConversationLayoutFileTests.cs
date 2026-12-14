@@ -23,6 +23,18 @@ public sealed class ConversationLayoutFileTests : IDisposable
         Assert.Equal(new ConversationLayout(1.4, 360), file.Load());
     }
 
+    /// <summary>The local model turned on is read back; a file written before the choice existed leaves it off.</summary>
+    [Fact]
+    public void Reads_back_the_local_model_and_leaves_it_off_in_an_older_file()
+    {
+        ConversationLayoutFile file = new(_folder.File("conversations.json"));
+        file.Save(new ConversationLayout(1.4, 360, LocalModel: true));
+        ConversationLayoutFile older = new(_folder.Write("older.json", """{"Zoom":1.2,"ListWidth":300}"""));
+
+        Assert.Equal(new ConversationLayout(1.4, 360, LocalModel: true), file.Load());
+        Assert.False(older.Load().LocalModel);
+    }
+
     /// <summary>A file of the WPF app, which kept the zoom alone, keeps its zoom and gets the default width.</summary>
     [Fact]
     public void Reads_the_zoom_of_a_file_without_a_width()

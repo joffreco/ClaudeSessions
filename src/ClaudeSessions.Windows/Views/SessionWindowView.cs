@@ -578,8 +578,11 @@ internal sealed class SessionWindowView : Window
         menu.Items.Add(MenuItem("Nouvel onglet", "Ctrl+Maj+T", () => TryExecute(AppCommand.NewTab)));
         menu.Items.Add(MenuItem("Nouvel onglet dans…", "Ctrl+Maj+O", () => TryExecute(AppCommand.NewTabIn)));
         menu.Items.Add(MenuItem("Nouvelle fenêtre", "Ctrl+Maj+N", () => TryExecute(AppCommand.NewWindow)));
-        menu.Items.Add(MenuItem("Nouvel onglet " + TabKindTraits.Ollama.ProgramName, "", () => _coordinator.NewTab(this, TabKind.Ollama)));
-        menu.Items.Add(MenuItem("Nouvelle fenêtre " + TabKindTraits.Ollama.ProgramName, "", () => _coordinator.NewWindow(TabKind.Ollama)));
+        if (_coordinator.LocalModelEnabled)
+        {
+            menu.Items.Add(MenuItem("Nouvel onglet " + TabKindTraits.Ollama.ProgramName, "", () => _coordinator.NewTab(this, TabKind.Ollama)));
+            menu.Items.Add(MenuItem("Nouvelle fenêtre " + TabKindTraits.Ollama.ProgramName, "", () => _coordinator.NewWindow(TabKind.Ollama)));
+        }
         menu.Items.Add(MenuItem("Aller à un onglet…", "Ctrl+Maj+P", () => TryExecute(AppCommand.SwitchTab)));
         menu.Items.Add(MenuItem("Rouvrir l'onglet fermé", "Ctrl+Maj+R", () => TryExecute(AppCommand.ReopenClosedTab)));
         menu.Items.Add(new Separator());
@@ -589,6 +592,7 @@ internal sealed class SessionWindowView : Window
         menu.Items.Add(SleepMenu());
         menu.Items.Add(OutdatedSleepMenuItem());
         menu.Items.Add(MenuItem("Réveiller tous les onglets", "", _coordinator.WakeAll));
+        menu.Items.Add(LocalModelMenuItem());
         menu.Items.Add(new Separator());
         menu.Items.Add(ConsignesMenuItem());
         menu.Items.Add(new Separator());
@@ -673,6 +677,15 @@ internal sealed class SessionWindowView : Window
         MenuItem item = MenuItem("Veille des onglets d'une ancienne version", "", () => _coordinator.SetOutdatedSleep(!_coordinator.OutdatedSleepEnabled));
         item.IsCheckable = true;
         item.IsChecked = _coordinator.OutdatedSleepEnabled;
+        return item;
+    }
+
+    // Off on a computer without a local model, such as the owner's work one: its tabs are then not offered.
+    private MenuItem LocalModelMenuItem()
+    {
+        MenuItem item = MenuItem("Modèle local (" + TabKindTraits.Ollama.ProgramName + ")", "", () => _coordinator.SetLocalModel(!_coordinator.LocalModelEnabled));
+        item.IsCheckable = true;
+        item.IsChecked = _coordinator.LocalModelEnabled;
         return item;
     }
 

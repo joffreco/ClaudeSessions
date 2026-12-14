@@ -2,10 +2,11 @@ using System;
 
 namespace ClaudeSessions.Core.Transcripts.Domain;
 
-/// <summary>How the user left the Conversations window: its zoom and the width of its tab list.</summary>
+/// <summary>How the user left the Conversations window: its zoom, the width of its tab list, and whether its menu offers the local model.</summary>
 /// <param name="Zoom">The scale of the whole window, 1 at its natural size.</param>
 /// <param name="ListWidth">The width of the tab list beside the conversation, in device-independent pixels.</param>
-public sealed record ConversationLayout(double Zoom, double ListWidth)
+/// <param name="LocalModel">True when the menu offers to open the local model's tabs; off until the user turns it on.</param>
+public sealed record ConversationLayout(double Zoom, double ListWidth, bool LocalModel = false)
 {
     /// <summary>The smallest zoom.</summary>
     public const double MinZoom = 0.5;
@@ -28,6 +29,7 @@ public sealed record ConversationLayout(double Zoom, double ListWidth)
     {
         return new ConversationLayout(
             double.IsFinite(Zoom) ? Math.Round(Math.Clamp(Zoom, MinZoom, MaxZoom), 2) : Default.Zoom,
-            double.IsFinite(ListWidth) ? Math.Clamp(ListWidth, MinListWidth, MaxListWidth) : Default.ListWidth);
+            double.IsFinite(ListWidth) ? Math.Clamp(ListWidth, MinListWidth, MaxListWidth) : Default.ListWidth,
+            LocalModel);
     }
 }

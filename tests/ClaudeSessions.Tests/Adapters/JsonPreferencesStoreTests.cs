@@ -101,6 +101,22 @@ public sealed class JsonPreferencesStoreTests
         Assert.DoesNotContain("sleepOutdatedTabs", File.ReadAllText(path), System.StringComparison.Ordinal);
     }
 
+    /// <summary>The local model turned on loads back; left off, it is not written, and a file without it reads as off.</summary>
+    [Fact]
+    public void Loads_back_the_local_model_and_writes_nothing_while_it_is_off()
+    {
+        using TempFolder folder = new();
+        string path = folder.File("preferences.json");
+        JsonPreferencesStore store = new(path);
+
+        store.Save(new ViewPreferences(14, null));
+        Assert.DoesNotContain("localModel", File.ReadAllText(path), System.StringComparison.Ordinal);
+        Assert.False(store.Load().LocalModel);
+
+        store.Save(new ViewPreferences(14, null, LocalModel: true));
+        Assert.Equal(new ViewPreferences(14, null, LocalModel: true), store.Load());
+    }
+
     /// <summary>A file saved before the delay existed loads with no delay.</summary>
     [Fact]
     public void Loads_no_delay_from_a_file_written_before_it_existed()

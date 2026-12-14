@@ -40,6 +40,7 @@ internal sealed class WindowCoordinator : ITabVisibility
     private readonly WheelScrollService _wheel;
     private readonly IdleSuspensionService _sleep;
     private readonly OutdatedTabSleep _outdated;
+    private readonly LocalModelSwitch _localModel;
     private readonly ITabStatePublisher _tabStates;
     private readonly Dictionary<WindowId, SessionWindowView> _views = [];
     private readonly DispatcherTimer _timer;
@@ -68,11 +69,13 @@ internal sealed class WindowCoordinator : ITabVisibility
     /// <param name="wheel">Lines per wheel notch.</param>
     /// <param name="sleep">Picks the idle tabs to put to sleep.</param>
     /// <param name="outdated">Picks the tabs on an older Claude Code to put to sleep.</param>
+    /// <param name="localModel">Whether this computer runs a local model, whose tabs the menu then offers.</param>
     /// <param name="tabStates">Where the state of the tabs is published for Conversations.</param>
     /// <param name="contextUsage">How full the context of each session is.</param>
-    public WindowCoordinator(WorkspaceService service, WslCommandLine commandLine, AppSettings settings, ZoomService zoom, WheelScrollService wheel, IdleSuspensionService sleep, OutdatedTabSleep outdated, ITabStatePublisher tabStates, IContextUsage contextUsage)
+    public WindowCoordinator(WorkspaceService service, WslCommandLine commandLine, AppSettings settings, ZoomService zoom, WheelScrollService wheel, IdleSuspensionService sleep, OutdatedTabSleep outdated, LocalModelSwitch localModel, ITabStatePublisher tabStates, IContextUsage contextUsage)
     {
         _service = service;
+        _localModel = localModel;
         _tabStates = tabStates;
         _host = new TerminalHost(commandLine);
         _settings = settings;
@@ -714,6 +717,16 @@ internal sealed class WindowCoordinator : ITabVisibility
     public void SetOutdatedSleep(bool enabled)
     {
         _outdated.SetEnabled(enabled);
+    }
+
+    /// <summary>True when this computer runs a local model, whose tabs the menu then offers to open.</summary>
+    public bool LocalModelEnabled => _localModel.IsEnabled;
+
+    /// <summary>Says whether this computer runs a local model; the tabs already open stay as they are.</summary>
+    /// <param name="enabled">True when it does.</param>
+    public void SetLocalModel(bool enabled)
+    {
+        _localModel.SetEnabled(enabled);
     }
 
     /// <summary>Zooms the terminals of every window, the closed ones included once reopened.</summary>

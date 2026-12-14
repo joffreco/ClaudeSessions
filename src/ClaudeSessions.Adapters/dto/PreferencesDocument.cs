@@ -14,4 +14,7 @@ public sealed record PreferencesDocument
 
     /// <summary>False when outdated tabs are kept awake; null (the default) when they are put to sleep.</summary>
     public bool? SleepOutdatedTabs { get; init; }
+
+    /// <summary>True when this computer runs a local model; null (the default) when it does not.</summary>
+    public bool? LocalModel { get; init; }
 }

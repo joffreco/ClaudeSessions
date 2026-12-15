@@ -104,6 +104,34 @@ public sealed class SpanSelectionRulesTests
         Assert.Equal("", text);
     }
 
+    /// <summary>A long press selects the word under the finger, from its start to its end.</summary>
+    [Theory]
+    [InlineData(0, 0, 9)]
+    [InlineData(4, 0, 9)]
+    [InlineData(12, 10, 18)]
+    [InlineData(20, 19, 20)]
+    [InlineData(23, 21, 26)]
+    public void Selects_the_word_pressed(int index, int start, int end)
+    {
+        Assert.Equal((start, end), SpanSelectionRules.Word("read_file numérote l'outil 74", index));
+    }
+
+    /// <summary>Just after a word, as at the end of a line, the press takes that word.</summary>
+    [Fact]
+    public void Selects_the_word_a_press_ends()
+    {
+        Assert.Equal((0, 7), SpanSelectionRules.Word("Bonjour !", 7));
+        Assert.Equal((4, 9), SpanSelectionRules.Word("Fin passe", 9));
+    }
+
+    /// <summary>A press with no word around selects nothing.</summary>
+    [Fact]
+    public void Selects_nothing_between_signs()
+    {
+        Assert.Equal((5, 5), SpanSelectionRules.Word("a -- - b", 5));
+        Assert.Equal((0, 0), SpanSelectionRules.Word("", 3));
+    }
+
     private static int Length(int index)
     {
         return Texts[index].Length;

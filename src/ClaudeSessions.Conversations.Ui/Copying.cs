@@ -13,9 +13,9 @@ namespace ClaudeSessions.Conversations.Ui;
 
 /// <summary>
 /// Copying from the conversation without selecting by hand, which a long text makes hard, a finger above all, which
-/// hardly selects at all. A « Copier » button takes a whole block, and a right click or a long press on any text
-/// offers the selection, across several texts when the mouse dragged one (<see cref="SpanSelection"/>), then the
-/// whole block or message, always in full.
+/// selects only by long press and handles (<see cref="SpanSelection"/>). A « Copier » button takes a whole block, and a
+/// right click on any text, or a long press beside the texts, offers the selection, across several texts when the
+/// mouse dragged one, then the whole block or message, always in full.
 /// </summary>
 internal static class Copying
 {

@@ -67,8 +67,45 @@ public static class SpanSelectionRules
         return text.ToString();
     }
 
-    private static bool Before(TextPoint one, TextPoint other)
+    /// <summary>Gives the word a long press selects, as a phone does: the word under the finger, or the one it ends.</summary>
+    /// <param name="text">The block's text.</param>
+    /// <param name="index">The place pressed.</param>
+    /// <returns>The word's start and end; equal when no word is there, as on a space between two others.</returns>
+    public static (int Start, int End) Word(string text, int index)
+    {
+        index = Math.Clamp(index, 0, text.Length);
+        if ((index == text.Length || !IsWordPart(text[index])) && index > 0 && IsWordPart(text[index - 1]))
+        {
+            index--;
+        }
+        if (index == text.Length || !IsWordPart(text[index]))
+        {
+            return (index, index);
+        }
+        int start = index;
+        while (start > 0 && IsWordPart(text[start - 1]))
+        {
+            start--;
+        }
+        int end = index;
+        while (end < text.Length && IsWordPart(text[end]))
+        {
+            end++;
+        }
+        return (start, end);
+    }
+
+    /// <summary>Tells whether a point comes before another, or is the same.</summary>
+    /// <param name="one">The point.</param>
+    /// <param name="other">The other.</param>
+    /// <returns>True when one is not after other.</returns>
+    public static bool Before(TextPoint one, TextPoint other)
     {
         return one.Block < other.Block || (one.Block == other.Block && one.Index <= other.Index);
+    }
+
+    private static bool IsWordPart(char character)
+    {
+        return char.IsLetterOrDigit(character) || character == '_';
     }
 }

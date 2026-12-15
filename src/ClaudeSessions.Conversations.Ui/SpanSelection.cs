@@ -19,9 +19,9 @@ namespace ClaudeSessions.Conversations.Ui;
 /// Lets the mouse select freely across the conversation: a text control selects within itself only, and each
 /// paragraph, item or code block is one. A drag that leaves the block it started in selects the blocks it crosses,
 /// the view scrolling when the mouse goes past its top or bottom; Ctrl+C and « Copier la sélection » copy the whole.
-/// A finger is left to the copy buttons and the long press.
+/// A finger selects as on a phone, see SpanSelection.Touch.cs.
 /// </summary>
-internal sealed class SpanSelection
+internal sealed partial class SpanSelection
 {
     // How far the mouse moves before a press becomes a drag, so that a click stays a click.
     private const double DragThreshold = 3;
@@ -44,10 +44,13 @@ internal sealed class SpanSelection
     private Point _last;
     private bool _dragging;
 
-    private SpanSelection(ScrollViewer scroller, Panel messages)
+    private SpanSelection(ScrollViewer scroller, Panel messages, Panel view)
     {
         _scroller = scroller;
         _messages = messages;
+        _layer = new Canvas();
+        view.Children.Add(_layer);
+        AttachTouch();
         _scrolling = new DispatcherTimer { Interval = ScrollTick };
         _scrolling.Tick += (_, _) => ScrollWhilePast();
         scroller.AddHandler(InputElement.PointerPressedEvent, OnPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -63,10 +66,11 @@ internal sealed class SpanSelection
     /// <summary>Lets the mouse select across the messages of a view.</summary>
     /// <param name="scroller">The view that scrolls the messages.</param>
     /// <param name="messages">The messages, one child each.</param>
+    /// <param name="view">The panel that holds the view, where the handles and the bar of a finger's selection go.</param>
     /// <returns>The selection, for <see cref="Of"/>.</returns>
-    public static SpanSelection Attach(ScrollViewer scroller, Panel messages)
+    public static SpanSelection Attach(ScrollViewer scroller, Panel messages, Panel view)
     {
-        return new SpanSelection(scroller, messages);
+        return new SpanSelection(scroller, messages, view);
     }
 
     /// <summary>Gets the selection spanning several blocks that includes a text, if any.</summary>
@@ -104,10 +108,16 @@ internal sealed class SpanSelection
     private void OnPressed(object? sender, PointerPressedEventArgs e)
     {
         PointerPoint point = e.GetCurrentPoint(_scroller);
+        if (e.Pointer.Type == PointerType.Touch)
+        {
+            OnTouchPressed(e);
+            return;
+        }
         if (e.Pointer.Type != PointerType.Mouse || !point.Properties.IsLeftButtonPressed)
         {
             return;
         }
+        HideTouch();
         if (IsOnControl(e.Source))
         {
             // A press on a button or a scroll bar stays theirs: capturing it would take their release, and their click.
@@ -139,6 +149,10 @@ internal sealed class SpanSelection
 
     private void OnMoved(object? sender, PointerEventArgs e)
     {
+        if (e.Pointer.Type == PointerType.Touch)
+        {
+            return;
+        }
         if (_anchor is not TextPoint anchor || !e.GetCurrentPoint(_scroller).Properties.IsLeftButtonPressed)
         {
             return;
@@ -162,6 +176,11 @@ internal sealed class SpanSelection
 
     private void OnReleased(object? sender, PointerReleasedEventArgs e)
     {
+        if (e.Pointer.Type == PointerType.Touch)
+        {
+            OnTouchReleased(e);
+            return;
+        }
         if (_dragging && _anchor is TextPoint anchor)
         {
             Select(anchor, e.GetPosition(_scroller));
@@ -224,17 +243,27 @@ internal sealed class SpanSelection
 
     private void Select(TextPoint anchor, Point at)
     {
-        if (PointAt(at) is not TextPoint focus)
+        if (PointAt(at) is TextPoint focus)
         {
+            Select(anchor, focus);
+        }
+    }
+
+    private void Select(TextPoint anchor, TextPoint focus)
+    {
+        IReadOnlyList<BlockSelection> parts = SpanSelectionRules.Ranges(anchor, focus, index => TextOf(_blocks[index]).Length);
+        if (parts.Count == 0 && _touchShown)
+        {
+            // A handle on the other one: the selection keeps its last character rather than vanishing.
             return;
         }
-        IReadOnlyList<BlockSelection> parts = SpanSelectionRules.Ranges(anchor, focus, index => TextOf(_blocks[index]).Length);
         foreach (BlockSelection gone in _parts.Where(old => !parts.Any(part => part.Block == old.Block)))
         {
             _blocks[gone.Block].ClearSelection();
         }
         _parts = parts;
         Show();
+        PlaceTouch();
     }
 
     private void ShowIfSpanning()

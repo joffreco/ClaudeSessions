@@ -670,7 +670,9 @@ public sealed class MainView : UserControl
         _conversationPane.Children.Add(bottom);
 
         _scroller.Content = _entries;
-        SpanSelection.Attach(_scroller, _entries);
+        Panel view = new();
+        view.Children.Add(_scroller);
+        SpanSelection.Attach(_scroller, _entries, view);
         _scroller.ScrollChanged += (_, e) =>
         {
             // A smaller viewport, when the keyboard opens, keeps the end in sight instead of losing the bottom.
@@ -686,8 +688,6 @@ public sealed class MainView : UserControl
             ScheduleBackfill();
         };
         _sticky.PointerPressed += (_, _) => _stickyTarget?.BringIntoView();
-        Panel view = new();
-        view.Children.Add(_scroller);
         view.Children.Add(_sticky);
         _consignesSplitter.Paint(BackgroundProperty, Palette.Stroke);
         Grid.SetRow(_consignesSplitter, 1);
@@ -3006,6 +3006,7 @@ public sealed class MainView : UserControl
             menu.Items.Insert(0, rewind);
         }
         bubble.ContextFlyout = menu;
+        SpanSelection.KeepMenu(bubble);
         if (bubble is Border { Child: Control text })
         {
             text.ContextFlyout = menu;

@@ -182,6 +182,32 @@ public sealed class SessionCommandPipeTests
         Assert.Equal(["updateconversations abc123"], received.Calls);
     }
 
+    /// <summary>The local model's server lists its models through ClaudeSessions, the chosen one marked.</summary>
+    [Fact]
+    public async Task Lists_the_local_models()
+    {
+        string name = PipeName();
+        RecordingCommands received = new() { Models = [new("qwen3-coder:30b", "qwen3-coder:30b", "18,6 Go", true), new("qwen3:30b-48k", "qwen3:30b-48k", "", false)] };
+        using SessionCommandPipe server = new(name);
+        server.Listen(received);
+
+        IReadOnlyList<ModelChoice>? models = await new SessionCommandPipe(name).ListLocalModelsAsync();
+
+        Assert.Equal(received.Models, models);
+        Assert.Equal(["models"], received.Calls);
+    }
+
+    /// <summary>A server out of reach comes back as no list, which the menu says.</summary>
+    [Fact]
+    public async Task Gives_no_list_when_the_server_does_not_answer()
+    {
+        string name = PipeName();
+        using SessionCommandPipe server = new(name);
+        server.Listen(new RecordingCommands());
+
+        Assert.Null(await new SessionCommandPipe(name).ListLocalModelsAsync());
+    }
+
     /// <summary>A tab looked at in Conversations reaches ClaudeSessions, which answers whether a window holds it.</summary>
     [Fact]
     public async Task Marks_a_tab_seen()
@@ -273,6 +299,14 @@ public sealed class SessionCommandPipeTests
         public WindowOutcome Opening { get; init; } = WindowOutcome.Done;
 
         public List<string> Calls { get; } = [];
+
+        public IReadOnlyList<ModelChoice>? Models { get; init; }
+
+        public Task<IReadOnlyList<ModelChoice>?> ListLocalModelsAsync()
+        {
+            Calls.Add("models");
+            return Task.FromResult(Models);
+        }
 
         public Task<PromptOutcome> SendPromptAsync(TabId tabId, string text)
         {

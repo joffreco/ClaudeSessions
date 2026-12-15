@@ -21,7 +21,30 @@ internal sealed class Spinner : Arc
     private static readonly HashSet<Spinner> Attached = [];
     private static readonly DispatcherTimer Timer = CreateTimer();
 
+    private static bool _paused;
+
     private readonly RotateTransform _rotation = new();
+
+    /// <summary>
+    /// Gets or sets whether every spinner stands still, while the app is out of sight: a phone whose screen is off
+    /// went on redrawing the window eight times a second, at a tenth of a core.
+    /// </summary>
+    public static bool Paused
+    {
+        get => _paused;
+        set
+        {
+            _paused = value;
+            if (value)
+            {
+                Timer.Stop();
+            }
+            else if (Attached.Count > 0)
+            {
+                Timer.Start();
+            }
+        }
+    }
 
     /// <summary>Creates a spinner.</summary>
     /// <param name="size">Its width and height.</param>
@@ -43,7 +66,10 @@ internal sealed class Spinner : Arc
     {
         base.OnAttachedToVisualTree(e);
         Attached.Add(this);
-        Timer.Start();
+        if (!_paused)
+        {
+            Timer.Start();
+        }
     }
 
     /// <inheritdoc />

@@ -21,7 +21,7 @@ internal static class ActionSheet
     /// <param name="title">The title of the list.</param>
     /// <param name="actions">The actions, in order.</param>
     /// <returns>The index of the action chosen; null after a touch outside.</returns>
-    public static Task<int?> PickAsync(Grid host, string title, IReadOnlyList<QuickAction> actions)
+    public static Task<int?> PickAsync(Grid host, string title, IReadOnlyList<StarCommand> actions)
     {
         TaskCompletionSource<int?> choice = new();
         StackPanel rows = new();
@@ -48,7 +48,7 @@ internal static class ActionSheet
     /// <summary>A row of the list: the icon in a soft disc, the name, the explanation under it.</summary>
     /// <param name="action">The action.</param>
     /// <returns>The row, a button across the sheet.</returns>
-    public static Button Row(QuickAction action)
+    public static Button Row(StarCommand action)
     {
         Border disc = new Border
         {

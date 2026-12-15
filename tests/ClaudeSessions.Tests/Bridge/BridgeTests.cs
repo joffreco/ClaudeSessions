@@ -348,6 +348,12 @@ public sealed class BridgeTests : IDisposable
 
         public Task<WindowOutcome> MarkSeenAsync(TabId tabId) => Record($"seen {tabId}");
 
+        public Task<IReadOnlyList<ModelChoice>?> ListLocalModelsAsync()
+        {
+            Calls.Add("models");
+            return Task.FromResult<IReadOnlyList<ModelChoice>?>(null);
+        }
+
         public Task<WindowOutcome> WakeAsync(TabId tabId) => Record($"waketab {tabId}");
 
         private Task<WindowOutcome> Record(string call)

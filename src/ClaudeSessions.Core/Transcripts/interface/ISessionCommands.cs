@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Transcripts.Domain;
@@ -133,4 +134,8 @@ public interface ISessionCommands
     /// <param name="target">What the update replaces.</param>
     /// <returns>Where the update stands, or null when ClaudeSessions cannot be reached or, for Conversations alone, is too old to do it.</returns>
     Task<UpdateStatus?> ApplyUpdateAsync(string head, UpdateTarget target);
+
+    /// <summary>Lists the models of the local model's server, for the ✦ menu of a tab that chats with it.</summary>
+    /// <returns>The models; null when ClaudeSessions or the server cannot be reached, or ClaudeSessions does not know this command.</returns>
+    Task<IReadOnlyList<ModelChoice>?> ListLocalModelsAsync();
 }

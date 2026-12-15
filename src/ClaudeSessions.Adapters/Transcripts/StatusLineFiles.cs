@@ -42,7 +42,38 @@ public sealed class StatusLineFiles : IStatusLineSource, IContextUsage
     private StatusLine? Read(SessionId session)
     {
         string? text = ReadFile(session + ".txt");
-        return text is null ? null : StatusLineText.Parse(text, SessionNameIn(ReadFile(session + ".json")));
+        if (text is null)
+        {
+            return null;
+        }
+        string? input = ReadFile(session + ".json");
+        return StatusLineText.Parse(text, SessionNameIn(input)) is StatusLine line ? line with { ModelId = ModelIdIn(input) } : null;
+    }
+
+    /// <summary>Reads <c>model.id</c> from a status line's input.</summary>
+    /// <param name="input">The JSON Claude Code gave the status line; null for none.</param>
+    /// <returns>The model's id, such as <c>claude-opus-5-5</c>; null when missing.</returns>
+    public static string? ModelIdIn(string? input)
+    {
+        if (input is null)
+        {
+            return null;
+        }
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(input);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("model", out JsonElement model)
+                && model.ValueKind == JsonValueKind.Object
+                && model.TryGetProperty("id", out JsonElement id)
+                && id.ValueKind == JsonValueKind.String
+                ? id.GetString()
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     /// <inheritdoc />

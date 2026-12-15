@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using ClaudeSessions.Core.Domain;
 using ClaudeSessions.Core.Transcripts.Domain;
@@ -90,6 +91,12 @@ public abstract class SessionCommandClient : ISessionCommands
     public async Task<UpdateStatus?> ApplyUpdateAsync(string head, UpdateTarget target)
     {
         return SessionCommandProtocol.UpdateOf(await SendAsync(SessionCommandProtocol.ApplyUpdateLine(head, target)).ConfigureAwait(false));
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<ModelChoice>?> ListLocalModelsAsync()
+    {
+        return SessionCommandProtocol.ModelsOf(await SendAsync(SessionCommandProtocol.Models()).ConfigureAwait(false));
     }
 
     /// <summary>Sends one request line and returns the answer line.</summary>

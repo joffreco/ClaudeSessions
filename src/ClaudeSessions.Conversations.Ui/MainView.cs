@@ -135,7 +135,10 @@ public sealed class MainView : UserControl
     private readonly Dictionary<TabId, string> _drafts = [];
     private readonly Dictionary<TabId, ScrollMark> _scrollMarks = [];
     private readonly Dictionary<TabId, List<Attachment>> _draftImages = [];
-    private readonly Button _quick = Icons.Button(Icons.Sparkle, "Mes fonctions : continuer, regard neuf, compacter, revenir en arrière, joindre des images");
+    private readonly Button _star = Icons.Button(Icons.Sparkle, "Mes fonctions : continuer, regard neuf, compacter, modèle, revenir en arrière, joindre des images");
+
+    // The model the shown Claude Code session runs, from its status line, to tick it in the ✦ menu.
+    private string? _shownModelId;
     private readonly WrapPanel _thumbnails = new() { Margin = new Thickness(0, 0, 0, 6), IsVisible = false };
     // The dialog of Claude Code the selected tab waits on, answered from here; drawn once per dialog, so that the
     // choices made in it stay.
@@ -200,8 +203,8 @@ public sealed class MainView : UserControl
     {
         _connect = connect;
         _back.IsVisible = false;
-        _quick.Paint(ForegroundProperty, Palette.Secondary);
-        _quick.Click += (_, _) => ShowQuickActions();
+        _star.Paint(ForegroundProperty, Palette.Secondary);
+        _star.Click += (_, _) => ShowStarCommands();
         _send.IsEnabled = false;
         _send.Classes.AddRange([Look.SendButton, "accent"]);
         ((PathIcon)_send.Content!).Width = ((PathIcon)_send.Content!).Height = 18;
@@ -431,10 +434,12 @@ public sealed class MainView : UserControl
         }
     }
 
-    // Out of sight on a phone, nothing is read: the reads every second through the bridge kept the mobile radio
-    // and the processor busy for an app nobody was looking at. Back in sight, everything is read at once.
+    // Out of sight on a phone, nothing is read nor turns: the reads every second through the bridge kept the mobile
+    // radio and the processor busy for an app nobody was looking at, and the spinners kept the window redrawn. Back
+    // in sight, everything is read at once.
     private void SuspendPolling()
     {
+        Spinner.Paused = true;
         _tabsTimer.Stop();
         _conversationTimer.Stop();
         _consignesTimer.Stop();
@@ -443,6 +448,7 @@ public sealed class MainView : UserControl
 
     private void ResumePolling()
     {
+        Spinner.Paused = false;
         if (_services is null || _tabsTimer.IsEnabled)
         {
             return;
@@ -614,9 +620,9 @@ public sealed class MainView : UserControl
         _stop.Click += async (_, _) => await StopAsync().ConfigureAwait(true);
         // One rounded shape holds the field and its buttons, as in a messaging app: the ✦ menu on the left, which
         // also joins images, Stop then the round send button on the right.
-        _quick.VerticalAlignment = VerticalAlignment.Bottom;
+        _star.VerticalAlignment = VerticalAlignment.Bottom;
         Grid row = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto") };
-        row.Children.Add(_quick);
+        row.Children.Add(_star);
         Grid.SetColumn(_prompt, 1);
         row.Children.Add(_prompt);
         Grid.SetColumn(_stop, 2);
@@ -755,6 +761,7 @@ public sealed class MainView : UserControl
         }
         flyout.Items.Add(new Separator());
         flyout.Items.Add(MenuEntry("Vérifier les mises à jour", true, () => _ = UpdateAsync()));
+        flyout.Items.Add(MenuEntry("Mettre à jour ClaudeSessions", true, () => _ = UpdateClaudeSessionsAsync()));
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             flyout.Items.Add(MenuEntry("Quitter", true, () => desktop.Shutdown()));
@@ -764,63 +771,133 @@ public sealed class MainView : UserControl
     // The owner's own functions: each writes its command at the start of the field, to be finished and sent, except
     // going back, which opens its dialog. On a phone they come in a sheet from the bottom, as the phone's own
     // actions do; on a computer in a menu above the button, each with its icon and a line of explanation.
-    private void ShowQuickActions()
+    private void ShowStarCommands()
     {
         if (!Look.IsDesktop)
         {
-            _ = PickQuickActionAsync();
+            _ = PickStarCommandAsync();
             return;
         }
         MenuFlyout flyout = new() { Placement = PlacementMode.TopEdgeAlignedLeft };
-        foreach (QuickAction action in OfferedQuickActions)
+        foreach (StarCommand action in OfferedStarCommands)
         {
             StackPanel header = new() { Margin = new Thickness(0, 2, 0, 2) };
             header.Children.Add(new TextBlock { Text = action.Label, FontWeight = FontWeight.Medium });
             header.Children.Add(new TextBlock { Text = action.Detail, FontSize = Look.CaptionSize }.Paint(TextBlock.ForegroundProperty, Palette.Secondary));
             MenuItem item = new() { Header = header, Icon = Icons.Of(action.Icon, 18), MinWidth = 320 };
-            item.Click += (_, _) => _ = RunQuickActionAsync(action);
+            if (action.Command == StarCommands.Model)
+            {
+                _ = FillModelMenuAsync(item);
+            }
+            else
+            {
+                item.Click += (_, _) => _ = RunStarCommandAsync(action);
+            }
             flyout.Items.Add(item);
         }
-        flyout.ShowAt(_quick);
+        flyout.ShowAt(_star);
     }
 
-    // Joining images is offered only where this connection can send them.
-    private IReadOnlyList<QuickAction> OfferedQuickActions => QuickActions.Offered(_services?.Images is not null);
-
-    private async Task PickQuickActionAsync()
+    // The models of the tab's program in a submenu, the current one ticked: Claude's at once, the local model's once
+    // ClaudeSessions has asked its server.
+    private async Task FillModelMenuAsync(MenuItem parent)
     {
-        IReadOnlyList<QuickAction> offered = OfferedQuickActions;
+        parent.Items.Add(new MenuItem { Header = "Chargement des modèles…", IsEnabled = false });
+        IReadOnlyList<ModelChoice>? models = await ModelsAsync().ConfigureAwait(true);
+        parent.Items.Clear();
+        if (models is null or { Count: 0 })
+        {
+            parent.Items.Add(new MenuItem { Header = Wording.NoModels(models is null), IsEnabled = false });
+            return;
+        }
+        foreach (ModelChoice model in models)
+        {
+            StackPanel header = new() { Margin = new Thickness(0, 2, 0, 2) };
+            header.Children.Add(new TextBlock { Text = model.Label, FontWeight = FontWeight.Medium });
+            if (model.Detail.Length > 0)
+            {
+                header.Children.Add(new TextBlock { Text = model.Detail, FontSize = Look.CaptionSize }.Paint(TextBlock.ForegroundProperty, Palette.Secondary));
+            }
+            MenuItem item = new() { Header = header, ToggleType = MenuItemToggleType.Radio, IsChecked = model.Current, MinWidth = 240 };
+            item.Click += (_, _) => _ = SwitchModelAsync(model);
+            parent.Items.Add(item);
+        }
+    }
+
+    // Claude's models from the aliases, the local model's from its server through ClaudeSessions.
+    private async Task<IReadOnlyList<ModelChoice>?> ModelsAsync()
+    {
+        if (ShownTraits != TabKindTraits.Ollama)
+        {
+            return StarCommands.ClaudeModels(_shownModelId);
+        }
+        return _services is ConversationServices services ? await services.Commands.ListLocalModelsAsync().ConfigureAwait(true) : null;
+    }
+
+    // On a phone, the models in a second sheet, after the first one has closed.
+    private async Task PickModelAsync()
+    {
+        IReadOnlyList<ModelChoice>? models = await ModelsAsync().ConfigureAwait(true);
+        if (models is null or { Count: 0 })
+        {
+            _status.Text = Wording.NoModels(models is null);
+            return;
+        }
+        StarCommand[] rows = [.. models.Select(model => new StarCommand(model.Label, Wording.ModelDetail(model), model.Current ? Icons.Check : Icons.Model, model.Name))];
+        if (await ActionSheet.PickAsync(_root, "Modèle", rows).ConfigureAwait(true) is int index)
+        {
+            await SwitchModelAsync(models[index]).ConfigureAwait(true);
+        }
+    }
+
+    // The program's own model command, sent alone, the draft left in the field.
+    private Task SwitchModelAsync(ModelChoice model)
+    {
+        return SendAloneAsync(StarCommands.SwitchTo(ShownTraits, model));
+    }
+
+    // Joining images is offered only where this connection can send them and the tab's program reads them.
+    private IReadOnlyList<StarCommand> OfferedStarCommands => StarCommands.Offered(ShownTraits, _services?.Images is not null);
+
+    private async Task PickStarCommandAsync()
+    {
+        IReadOnlyList<StarCommand> offered = OfferedStarCommands;
         if (await ActionSheet.PickAsync(_root, "Mes fonctions", offered).ConfigureAwait(true) is int index)
         {
             // The sheet gone from the screen first, so that the dialog it leads to opens on a settled view.
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            await RunQuickActionAsync(offered[index]).ConfigureAwait(true);
+            await RunStarCommandAsync(offered[index]).ConfigureAwait(true);
         }
     }
 
-    private async Task RunQuickActionAsync(QuickAction action)
+    private async Task RunStarCommandAsync(StarCommand action)
     {
         if (_selected is null)
         {
             return;
         }
-        if (action.Command == QuickActions.Rewind)
+        if (action.Command == StarCommands.Rewind)
         {
             await RewindAsync(null).ConfigureAwait(true);
             return;
         }
-        if (action.Command == QuickActions.Attach)
+        if (action.Command == StarCommands.Attach)
         {
             await PickImagesAsync().ConfigureAwait(true);
             return;
         }
-        if (action.Command == QuickActions.Clear)
+        if (action.Command == StarCommands.Clear)
         {
             await ClearConversationAsync().ConfigureAwait(true);
             return;
         }
+        if (action.Command == StarCommands.Model)
+        {
+            await PickModelAsync().ConfigureAwait(true);
+            return;
+        }
         // A draft waiting in the field goes with the command, after it, rather than being lost.
-        _prompt.Text = QuickActions.Prefill(action.Command, _prompt.Text);
+        _prompt.Text = StarCommands.Prefill(action.Command, _prompt.Text);
         if (action.Sends)
         {
             await SendAsync().ConfigureAwait(true);
@@ -838,9 +915,15 @@ public sealed class MainView : UserControl
         {
             return;
         }
+        await SendAloneAsync(StarCommands.Clear).ConfigureAwait(true);
+    }
+
+    // Sends a command by itself, then puts back the draft and the images waiting in the field.
+    private async Task SendAloneAsync(string command)
+    {
         string draft = _prompt.Text ?? "";
         List<Attachment> images = _images;
-        _prompt.Text = QuickActions.Clear;
+        _prompt.Text = command;
         _images = [];
         await SendAsync().ConfigureAwait(true);
         _prompt.Text = draft;
@@ -1085,6 +1168,47 @@ public sealed class MainView : UserControl
         catch (IOException exception)
         {
             _status.Text = exception.Message;
+        }
+        finally
+        {
+            _updating = false;
+        }
+    }
+
+    // ClaudeSessions updates every app of the PC, itself included, from here as from its own menu: it pulls and
+    // compares, the yes is asked here with the sessions a restart would interrupt, then it compiles, quits for the
+    // installer and comes back with its sessions, the bridge or the pipe dropping meanwhile.
+    private async Task UpdateClaudeSessionsAsync()
+    {
+        if (_updating || _services is not ConversationServices services)
+        {
+            return;
+        }
+        _updating = true;
+        try
+        {
+            _status.Text = "Vérification des mises à jour sur le PC…";
+            UpdateStatus? status = await services.Commands.CheckUpdateAsync().ConfigureAwait(true);
+            status = await FollowUpdateAsync(services, status, UpdateState.Checking).ConfigureAwait(true);
+            if (status is not { State: UpdateState.Available } found)
+            {
+                _status.Text = Wording.Update(status);
+                return;
+            }
+            if (!await ConfirmDialog.AskAsync(_root, "Mettre à jour ClaudeSessions ?", Wording.ClaudeSessionsUpdateQuestion(found), "Mettre à jour").ConfigureAwait(true))
+            {
+                _status.Text = "";
+                return;
+            }
+            status = await services.Commands.ApplyUpdateAsync(found.Head, UpdateTarget.ClaudeSessions).ConfigureAwait(true);
+            _status.Text = Wording.Update(status);
+            status = await FollowUpdateAsync(services, status, UpdateState.Building).ConfigureAwait(true);
+            // Once the build is done ClaudeSessions quits for the installer, and no longer answers until it is back.
+            _status.Text = Wording.Update(status ?? UpdateStatus.Of(UpdateState.Installing));
+        }
+        catch (IOException)
+        {
+            _status.Text = Wording.Update(UpdateStatus.Of(UpdateState.Installing));
         }
         finally
         {
@@ -1745,7 +1869,8 @@ public sealed class MainView : UserControl
         _agentPanel?.Close();
         _stop.IsVisible = false;
         _clearField.IsVisible = false;
-        _quick.IsVisible = ShownTraits.HasQuickCommands;
+        _star.IsVisible = ShownTraits.HasStarCommands;
+        _shownModelId = null;
         _threadButton.IsVisible = ShownTraits.HasThread;
         _compaction = null;
         _shownCompacting = false;
@@ -1913,6 +2038,7 @@ public sealed class MainView : UserControl
 
     private void ShowStatusLine(StatusLine? statusLine)
     {
+        _shownModelId = statusLine?.ModelId;
         _statusLine.IsVisible = statusLine is not null;
         if (statusLine is null)
         {

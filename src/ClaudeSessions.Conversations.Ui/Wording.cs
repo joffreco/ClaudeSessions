@@ -329,6 +329,29 @@ internal static class Wording
     /// <returns>The text of the question.</returns>
     public static string UpdateQuestion(IReadOnlyList<string> changes, int uncommitted, string head, bool onPc)
     {
+        System.Text.StringBuilder text = UpdateChanges(changes, uncommitted, head);
+        text.Append(onPc
+            ? "\nClaudeSessions compile la nouvelle version et remplace seulement Conversations sur le PC ; ClaudeSessions et ses sessions continuent."
+            : "\nConversations se ferme pendant l'installation et revient ensuite ; ClaudeSessions et ses sessions continuent.");
+        return text.ToString();
+    }
+
+    /// <summary>What the user needs to say yes to an update of ClaudeSessions: the changes and the sessions it interrupts.</summary>
+    /// <param name="found">What the check found.</param>
+    /// <returns>The text of the question.</returns>
+    public static string ClaudeSessionsUpdateQuestion(UpdateStatus found)
+    {
+        System.Text.StringBuilder text = UpdateChanges(found.Changes, found.UncommittedFiles, found.Head);
+        text.Append("\nClaudeSessions compile la nouvelle version, se ferme pendant l'installation et revient avec ses sessions ; Conversations se reconnecte ensuite.");
+        if (found.BusySessions.Count > 0)
+        {
+            text.Append("\n\nCes sessions travaillent et seront interrompues : ").Append(string.Join(", ", found.BusySessions)).Append('.');
+        }
+        return text.ToString();
+    }
+
+    private static System.Text.StringBuilder UpdateChanges(IReadOnlyList<string> changes, int uncommitted, string head)
+    {
         System.Text.StringBuilder text = new();
         text.Append(changes.Count > 0 ? "Nouveautés :\n" : $"Une autre version est disponible{(head.Length >= 7 ? $" (commit {head[..7]})" : "")}.\n");
         foreach (string change in changes.Take(15))
@@ -343,10 +366,7 @@ internal static class Wording
         {
             text.Append(French, $"\nLe dépôt a {uncommitted} fichier(s) modifié(s) non commité(s) : la mise à jour les installe aussi.\n");
         }
-        text.Append(onPc
-            ? "\nClaudeSessions compile la nouvelle version et remplace seulement Conversations sur le PC ; ClaudeSessions et ses sessions continuent."
-            : "\nConversations se ferme pendant l'installation et revient ensuite ; ClaudeSessions et ses sessions continuent.");
-        return text.ToString();
+        return text;
     }
 
     /// <summary>The button and tip that open a subagent's conversation.</summary>
@@ -354,6 +374,25 @@ internal static class Wording
 
     /// <summary>What the empty field shows when Claude Code suggests nothing.</summary>
     public const string WriteToSession = "Écrire à la session";
+
+    /// <summary>Says why the ✦ menu lists no model.</summary>
+    /// <param name="unreachable">True when ClaudeSessions or the server gave no list, false when the list was empty.</param>
+    /// <returns>The sentence.</returns>
+    public static string NoModels(bool unreachable)
+    {
+        return unreachable
+            ? "La liste des modèles n'est pas venue : vérifie qu'Ollama tourne et que ClaudeSessions est à jour."
+            : "Aucun modèle du serveur ne sait appeler des outils.";
+    }
+
+    /// <summary>The line under a model in the phone's list: what it is, and whether the tab runs it.</summary>
+    /// <param name="model">The model.</param>
+    /// <returns>The line.</returns>
+    public static string ModelDetail(ModelChoice model)
+    {
+        string detail = model.Detail.Length > 0 ? model.Detail : model.Name;
+        return model.Current ? detail + " · actuel" : detail;
+    }
 
     /// <summary>The title of the question asked before /clear.</summary>
     public const string ClearTitle = "Effacer la conversation ?";

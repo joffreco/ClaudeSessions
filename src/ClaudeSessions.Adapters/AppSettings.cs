@@ -62,6 +62,12 @@ public sealed record AppSettings
         return kind == TabKind.Ollama ? OllamaCwd : null;
     }
 
+    /// <summary>Address of the Ollama server the local model's tabs chat with, as Windows reaches it.</summary>
+    public string OllamaServer { get; init; } = "http://127.0.0.1:11434";
+
+    /// <summary>File where ollama-connector keeps the model chosen with /modele, as Windows sees it.</summary>
+    public string OllamaModelFile => WindowsPathOf(WslHome.TrimEnd('/') + "/.config/local-model/model");
+
     /// <summary>Folder where ollama-connector keeps its conversations, one file per session, as Windows sees it.</summary>
     public string OllamaChatsDirectory => WindowsPathOf(OllamaCwd + "/.conversations");
 

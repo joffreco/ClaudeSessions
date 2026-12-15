@@ -57,6 +57,13 @@ internal static class Icons
     /// <summary>A play sign in a ring, for letting Claude go on; drawn here.</summary>
     public const string Continue = "M12 2A10 10 0 1 1 12 22A10 10 0 1 1 12 2Z M12 3.5A8.5 8.5 0 1 0 12 20.5A8.5 8.5 0 1 0 12 3.5Z M10 8.25V15.75L16 12Z";
 
+    /// <summary>A chip with its pins, for choosing the model; drawn here.</summary>
+    public const string Model = "M6 6H18V18H6Z M7.5 7.5V16.5H16.5V7.5Z M10 10H14V14H10Z"
+        + " M8.25 2.5H9.75V6H8.25Z M11.25 2.5H12.75V6H11.25Z M14.25 2.5H15.75V6H14.25Z"
+        + " M8.25 18H9.75V21.5H8.25Z M11.25 18H12.75V21.5H11.25Z M14.25 18H15.75V21.5H14.25Z"
+        + " M2.5 8.25H6V9.75H2.5Z M2.5 11.25H6V12.75H2.5Z M2.5 14.25H6V15.75H2.5Z"
+        + " M18 8.25H21.5V9.75H18Z M18 11.25H21.5V12.75H18Z M18 14.25H21.5V15.75H18Z";
+
     /// <summary>An icon, in the color of the text of what holds it.</summary>
     /// <param name="outline">One of the outlines of this class.</param>
     /// <param name="size">Its width and height.</param>

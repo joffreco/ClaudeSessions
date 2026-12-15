@@ -4,7 +4,11 @@ namespace ClaudeSessions.Core.Transcripts.Domain;
 
 /// <summary>The status line Claude Code last showed under a session's input, with its colors.</summary>
 /// <param name="Rows">Its lines, from top to bottom.</param>
-public sealed record StatusLine(IReadOnlyList<StatusRow> Rows);
+public sealed record StatusLine(IReadOnlyList<StatusRow> Rows)
+{
+    /// <summary>Gets the id of the model the session runs, such as <c>claude-opus-5-5</c>; null when unknown.</summary>
+    public string? ModelId { get; init; }
+}
 
 /// <summary>One line of a status line.</summary>
 /// <param name="Segments">Its parts as the status line command separated them with a vertical bar.</param>

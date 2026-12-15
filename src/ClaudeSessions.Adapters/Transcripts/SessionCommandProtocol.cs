@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ClaudeSessions.Core.Domain;
@@ -10,7 +11,7 @@ namespace ClaudeSessions.Adapters.Transcripts;
 /// <summary>
 /// The commands of Conversations to ClaudeSessions, written the same way whatever carries them: a request is
 /// one JSON line <c>{"command":…,"tabId":…,"windowId":…,"text":…}</c>, with command <c>prompt</c>, <c>show</c>,
-/// <c>window</c>, <c>tab</c>, <c>ministralwindow</c>, <c>ministraltab</c> (a tab that chats with the local model through Ollama), <c>rename</c> (the name in <c>text</c>, none to take it away), <c>update</c>, <c>wake</c>, <c>seen</c>, <c>key</c> (the key's name in <c>text</c>), <c>answer</c> (the answer as JSON in <c>text</c>), <c>approveplan</c> (<c>auto</c> or <c>manual</c> in <c>text</c>), <c>type</c> (the characters in <c>text</c>), <c>screen</c> or <c>rewind</c> (which adds <c>steps</c> and <c>mode</c>); the answer is one line holding the outcome's name, or for <c>screen</c> the screen as JSON (<c>{"Lines":[…],"Columns":…}</c>), <c>none</c> when there is none.
+/// <c>window</c>, <c>tab</c>, <c>ministralwindow</c>, <c>ministraltab</c> (a tab that chats with the local model through Ollama), <c>rename</c> (the name in <c>text</c>, none to take it away), <c>update</c>, <c>wake</c>, <c>seen</c>, <c>key</c> (the key's name in <c>text</c>), <c>answer</c> (the answer as JSON in <c>text</c>), <c>approveplan</c> (<c>auto</c> or <c>manual</c> in <c>text</c>), <c>type</c> (the characters in <c>text</c>), <c>screen</c>, <c>models</c> (the local model's server) or <c>rewind</c> (which adds <c>steps</c> and <c>mode</c>); the answer is one line holding the outcome's name, or for <c>screen</c> the screen as JSON (<c>{"Lines":[…],"Columns":…}</c>), for <c>models</c> the models as a JSON array, <c>none</c> when there is none.
 /// The named pipe carries them on this computer (<see cref="SessionCommandPipe"/>), the bridge from another
 /// device (<see cref="Bridge.RemoteSessionCommands"/>).
 /// </summary>
@@ -39,6 +40,7 @@ public static class SessionCommandProtocol
     private const string UpdateCheckCommand = "updatecheck";
     private const string UpdateStatusCommand = "updatestatus";
     private const string UpdateApplyCommand = "updateapply";
+    private const string ModelsCommand = "models";
 
     // Apart from "updateapply", which an older ClaudeSessions would take as an update of every app.
     private const string UpdateConversationsCommand = "updateconversations";
@@ -98,6 +100,25 @@ public static class SessionCommandProtocol
     internal static string Screen(TabId tabId) => Line(ScreenCommand, tabId.ToString(), null, null);
 
     internal static string Type(TabId tabId, string text) => Line(TypeCommand, tabId.ToString(), null, text);
+
+    internal static string Models() => Line(ModelsCommand, null, null, null);
+
+    /// <summary>Reads the answer to <c>models</c>.</summary>
+    internal static IReadOnlyList<ModelChoice>? ModelsOf(string? answer)
+    {
+        if (answer is null || !answer.StartsWith('['))
+        {
+            return null;
+        }
+        try
+        {
+            return JsonSerializer.Deserialize<ModelChoice[]>(answer) is ModelChoice[] models && Array.TrueForAll(models, model => !string.IsNullOrEmpty(model.Name)) ? models : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     internal static string CheckUpdateLine() => Line(UpdateCheckCommand, null, null, null);
 
@@ -198,6 +219,8 @@ public static class SessionCommandProtocol
                 return Json(await commands.ApplyUpdateAsync(request.Text, UpdateTarget.ClaudeSessions).ConfigureAwait(false));
             case UpdateConversationsCommand when !string.IsNullOrEmpty(request.Text):
                 return Json(await commands.ApplyUpdateAsync(request.Text, UpdateTarget.Conversations).ConfigureAwait(false));
+            case ModelsCommand:
+                return await commands.ListLocalModelsAsync().ConfigureAwait(false) is IReadOnlyList<ModelChoice> models ? JsonSerializer.Serialize(models) : NoScreen;
             case ScreenCommand when TabId.TryParse(request.TabId, out TabId watched):
                 return await commands.ReadScreenAsync(watched).ConfigureAwait(false) is TerminalView view ? JsonSerializer.Serialize(view) : NoScreen;
             case TypeCommand when TabId.TryParse(request.TabId, out TabId typed) && !string.IsNullOrEmpty(request.Text):

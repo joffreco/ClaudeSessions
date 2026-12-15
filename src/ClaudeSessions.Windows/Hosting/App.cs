@@ -7,6 +7,7 @@ using System.Windows;
 using ClaudeSessions.Adapters;
 using ClaudeSessions.Adapters.Bridge;
 using ClaudeSessions.Adapters.ClaudeCode;
+using ClaudeSessions.Adapters.OllamaConnector;
 using ClaudeSessions.Adapters.Transcripts;
 using ClaudeSessions.Core.Application;
 using ClaudeSessions.Core.Domain;
@@ -87,7 +88,7 @@ internal sealed class App : Application, IDisposable
         _records.ApprovalRequested += tabId => Dispatcher.BeginInvoke(() => coordinator.OnApprovalRequested(tabId));
         _gate.ListenForActivation(() => Dispatcher.BeginInvoke(coordinator.Activate));
         // Messages typed in Conversations, and its new windows and tabs, are carried out from here.
-        CoordinatorCommands commands = new(Dispatcher, coordinator, new PermissionPromptFiles(AppPaths.SessionRecordsFolder));
+        CoordinatorCommands commands = new(Dispatcher, coordinator, new PermissionPromptFiles(AppPaths.SessionRecordsFolder), new OllamaModelCatalog(settings.OllamaServer, settings.OllamaModelFile));
         _commands.Listen(commands);
         if (settings.BridgePort > 0)
         {

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using System.Windows.Threading;
 using ClaudeSessions.Adapters;
@@ -14,8 +15,15 @@ namespace ClaudeSessions.Windows.Hosting;
 /// <param name="dispatcher">The UI thread.</param>
 /// <param name="coordinator">Drives the windows.</param>
 /// <param name="prompts">The dialogs the sessions wait on, whose answers are handed to them.</param>
-internal sealed class CoordinatorCommands(Dispatcher dispatcher, WindowCoordinator coordinator, IPermissionAnswers prompts) : ISessionCommands
+/// <param name="localModels">The models of the local model's server.</param>
+internal sealed class CoordinatorCommands(Dispatcher dispatcher, WindowCoordinator coordinator, IPermissionAnswers prompts, ILocalModelCatalog localModels) : ISessionCommands
 {
+    /// <inheritdoc />
+    public Task<IReadOnlyList<ModelChoice>?> ListLocalModelsAsync()
+    {
+        return localModels.ListAsync();
+    }
+
     /// <inheritdoc />
     public async Task<PromptOutcome> SendPromptAsync(TabId tabId, string text)
     {

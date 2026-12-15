@@ -60,7 +60,7 @@ public sealed record TabKindTraits(
         CanRefuseFilledField: false,
         ModelCommand: "/modele",
         RunsOwnerSkills: false,
-        TakesImages: false);
+        TakesImages: true);
 
     /// <summary>Gives the capabilities of a kind of tab.</summary>
     /// <param name="kind">The kind.</param>

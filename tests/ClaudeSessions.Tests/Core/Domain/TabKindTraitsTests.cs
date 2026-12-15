@@ -44,6 +44,6 @@ public sealed class TabKindTraitsTests
         Assert.False(traits.CanRefuseFilledField);
         Assert.Equal("/modele", traits.ModelCommand);
         Assert.False(traits.RunsOwnerSkills);
-        Assert.False(traits.TakesImages);
+        Assert.True(traits.TakesImages);
     }
 }

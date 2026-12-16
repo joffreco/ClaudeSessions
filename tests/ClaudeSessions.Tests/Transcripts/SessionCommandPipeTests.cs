@@ -287,6 +287,27 @@ public sealed class SessionCommandPipeTests
         Assert.Equal(WindowOutcome.Unreachable, await client.RenameWindowAsync(Window, "personne"));
     }
 
+    /// <summary>Commands that take every instance of the pipe at once leave it listening for the next one.</summary>
+    /// <param name="clients">How many commands arrive together.</param>
+    [Theory]
+    [InlineData(4)]
+    [InlineData(6)]
+    public async Task Keeps_listening_after_a_burst(int clients)
+    {
+        string name = PipeName();
+        TaskCompletionSource held = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        RecordingCommands received = new() { Held = held.Task };
+        using SessionCommandPipe server = new(name);
+        server.Listen(received);
+
+        Task<PromptOutcome>[] burst = [.. Enumerable.Range(0, clients).Select(_ => new SessionCommandPipe(name).SendPromptAsync(Tab, "rafale"))];
+        await Task.Delay(TimeSpan.FromMilliseconds(500));
+        held.SetResult();
+        await Task.WhenAll(burst);
+
+        Assert.Equal(PromptOutcome.Sent, await new SessionCommandPipe(name).SendPromptAsync(Tab, "après"));
+    }
+
     private static string PipeName()
     {
         return "ClaudeSessions.Tests." + Guid.NewGuid().ToString("N");
@@ -298,6 +319,8 @@ public sealed class SessionCommandPipeTests
 
         public WindowOutcome Opening { get; init; } = WindowOutcome.Done;
 
+        public Task Held { get; init; } = Task.CompletedTask;
+
         public List<string> Calls { get; } = [];
 
         public IReadOnlyList<ModelChoice>? Models { get; init; }
@@ -308,10 +331,11 @@ public sealed class SessionCommandPipeTests
             return Task.FromResult(Models);
         }
 
-        public Task<PromptOutcome> SendPromptAsync(TabId tabId, string text)
+        public async Task<PromptOutcome> SendPromptAsync(TabId tabId, string text)
         {
             Calls.Add($"prompt {tabId} {text}");
-            return Task.FromResult(Prompt);
+            await Held;
+            return Prompt;
         }
 
         public Task<WindowOutcome> ShowTabAsync(TabId tabId)

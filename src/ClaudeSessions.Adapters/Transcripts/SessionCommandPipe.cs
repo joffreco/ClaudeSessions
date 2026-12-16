@@ -26,6 +26,7 @@ public sealed class SessionCommandPipe : SessionCommandClient, IDisposable
 
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan AnswerTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(100);
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly string _name;
@@ -79,7 +80,17 @@ public sealed class SessionCommandPipe : SessionCommandClient, IDisposable
         SemaphoreSlim oneAtATime = new(1, 1);
         while (!_stop.IsCancellationRequested)
         {
-            NamedPipeServerStream server = new(_name, PipeDirection.InOut, MaxInstances, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            NamedPipeServerStream server;
+            try
+            {
+                server = new(_name, PipeDirection.InOut, MaxInstances, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Every instance is taken: one is freed when its command ends, and the pipe must outlive the burst.
+                await Task.Delay(RetryDelay).ConfigureAwait(false);
+                continue;
+            }
             try
             {
                 await server.WaitForConnectionAsync(_stop.Token).ConfigureAwait(false);

@@ -176,6 +176,10 @@ public sealed class MainView : UserControl
     private readonly RewindCuts _rewinds = new();
     private readonly TextBlock _stickyText = new() { TextWrapping = TextWrapping.Wrap, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly Border _sticky;
+    // The messages, with what is drawn over them.
+    private readonly Panel _messagesView = new();
+    private readonly SpanSelection _selection;
+    private readonly CopyNotice _copyNotice = new();
     private UserPrompt? _stickyPrompt;
     private Control? _stickyTarget;
     private Control? _empty;
@@ -256,6 +260,7 @@ public sealed class MainView : UserControl
             AddHandler(PinchEvent, OnPinch);
             AddHandler(PinchEndedEvent, OnPinchEnded);
         }
+        _selection = SpanSelection.Attach(_scroller, _entries, _messagesView);
         BuildList();
         BuildConversation();
         _layout.Children.Add(_listPane);
@@ -306,6 +311,9 @@ public sealed class MainView : UserControl
         _hooked = true;
         if (TopLevel.GetTopLevel(this) is TopLevel top)
         {
+            // On the window: once a message drawn again took the focus with it, no control of this view gets the keys.
+            top.AddHandler(KeyDownEvent, OnCopyKey, RoutingStrategies.Tunnel);
+            top.AddHandler(GotFocusEvent, (_, args) => _selection.ForgetIfOutside(args.Source), RoutingStrategies.Bubble, handledEventsToo: true);
             top.BackRequested += (_, args) =>
             {
                 if (_agentPanel is AgentPanelHandle open)
@@ -671,9 +679,8 @@ public sealed class MainView : UserControl
         _conversationPane.Children.Add(bottom);
 
         _scroller.Content = _entries;
-        Panel view = new();
-        view.Children.Add(_scroller);
-        SpanSelection.Attach(_scroller, _entries, view);
+        // Under the handles and the bar of a finger's selection, which are there already.
+        _messagesView.Children.Insert(0, _scroller);
         _scroller.ScrollChanged += (_, e) =>
         {
             // A smaller viewport, when the keyboard opens, keeps the end in sight instead of losing the bottom.
@@ -689,12 +696,13 @@ public sealed class MainView : UserControl
             ScheduleBackfill();
         };
         _sticky.PointerPressed += (_, _) => _stickyTarget?.BringIntoView();
-        view.Children.Add(_sticky);
+        _messagesView.Children.Add(_sticky);
+        _messagesView.Children.Add(_copyNotice);
         _consignesSplitter.Paint(BackgroundProperty, Palette.Stroke);
         Grid.SetRow(_consignesSplitter, 1);
-        Grid.SetRow(view, 2);
+        Grid.SetRow(_messagesView, 2);
         _chatArea.Children.Add(_consignesSplitter);
-        _chatArea.Children.Add(view);
+        _chatArea.Children.Add(_messagesView);
         _conversationPane.Children.Add(_chatArea);
         ShowEmpty("Choisis un onglet.");
     }
@@ -1279,6 +1287,17 @@ public sealed class MainView : UserControl
         return status;
     }
 
+    // Ctrl+C copies what was selected in the conversation, wherever the focus is, unless it has its own selection.
+    private async void OnCopyKey(object? sender, KeyEventArgs e)
+    {
+        if (!SpanSelection.IsCopy(e) || _selection.ToCopy(TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement()) is not string text)
+        {
+            return;
+        }
+        e.Handled = true;
+        _copyNotice.Show(await Copying.ToClipboardAsync(this, text).ConfigureAwait(true));
+    }
+
     // Ctrl and plus, minus or 0 zoom the whole view, as in the WPF app and ClaudeSessions' terminals.
     private void OnViewKey(object? sender, KeyEventArgs e)
     {
@@ -1479,6 +1498,7 @@ public sealed class MainView : UserControl
         if (_selected is TabId selected && !_current.ContainsKey(selected))
         {
             _selected = null;
+            _selection.Forget();
             ShowEmpty("Cet onglet n'est plus ouvert.");
         }
         PaintTabs();
@@ -1852,6 +1872,7 @@ public sealed class MainView : UserControl
             KeepScroll(previous);
         }
         _selected = tabId;
+        _selection.Forget();
         // A conversation shown is one about to be written to: its session starts at once if it sleeps.
         if (_services is ConversationServices services)
         {

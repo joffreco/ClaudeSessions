@@ -19,7 +19,8 @@ namespace ClaudeSessions.Conversations.Ui;
 /// Lets the mouse select freely across the conversation: a text control selects within itself only, and each
 /// paragraph, item or code block is one. A drag that leaves the block it started in selects the blocks it crosses,
 /// the view scrolling when the mouse goes past its top or bottom; Ctrl+C and « Copier la sélection » copy the whole.
-/// A finger selects as on a phone, see SpanSelection.Touch.cs.
+/// The text selected is held once the button is released, so that Ctrl+C copies it wherever the focus is, and even
+/// after the message was drawn again. A finger selects as on a phone, see SpanSelection.Touch.cs.
 /// </summary>
 internal sealed partial class SpanSelection
 {
@@ -42,7 +43,9 @@ internal sealed partial class SpanSelection
     private TextPoint? _anchor;
     private Point _pressed;
     private Point _last;
+    private bool _pressing;
     private bool _dragging;
+    private string _held = "";
 
     private SpanSelection(ScrollViewer scroller, Panel messages, Panel view)
     {
@@ -57,7 +60,6 @@ internal sealed partial class SpanSelection
         scroller.AddHandler(InputElement.PointerMovedEvent, OnMoved, RoutingStrategies.Bubble, handledEventsToo: true);
         scroller.AddHandler(InputElement.PointerReleasedEvent, OnReleased, RoutingStrategies.Bubble, handledEventsToo: true);
         scroller.AddHandler(InputElement.PointerCaptureLostEvent, (_, _) => StopDrag(), RoutingStrategies.Bubble, handledEventsToo: true);
-        scroller.AddHandler(InputElement.KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
         // A text clears its part when the focus leaves it, for the field or a menu: the selection is shown again.
         scroller.AddHandler(InputElement.LostFocusEvent, (_, _) => Dispatcher.UIThread.Post(ShowIfSpanning), RoutingStrategies.Bubble, handledEventsToo: true);
         scroller.SetValue(OwnerProperty, this);
@@ -99,6 +101,55 @@ internal sealed partial class SpanSelection
         return SpanSelectionRules.Text(_parts, index => TextOf(_blocks[index]), index => MessageOf(_blocks[index]));
     }
 
+    /// <summary>Gets whether a key press asks for a copy.</summary>
+    /// <param name="e">The key press.</param>
+    /// <returns>Whether it is Ctrl+C, Cmd+C or Ctrl+Insert.</returns>
+    public static bool IsCopy(KeyEventArgs e)
+    {
+        return (e.Key == Key.C && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
+            || (e.Key == Key.Insert && e.KeyModifiers == KeyModifiers.Control);
+    }
+
+    /// <summary>Gets the text a copy takes from the conversation.</summary>
+    /// <param name="focused">The control that has the keyboard, if any.</param>
+    /// <returns>The text, or null when nothing is selected here or when the control has a selection of its own.</returns>
+    public string? ToCopy(object? focused)
+    {
+        if (focused is TextBox field && field.SelectionStart != field.SelectionEnd)
+        {
+            return null;
+        }
+        if (focused is SelectableTextBlock { SelectedText.Length: > 0 } block && !Includes(block))
+        {
+            return IsOutside(block) ? null : block.SelectedText;
+        }
+        string text = _touchShown ? Text() : _held;
+        return text.Length > 0 ? text : null;
+    }
+
+    /// <summary>Forgets the text held when another text of the window, outside the conversation, takes the focus.</summary>
+    /// <param name="focused">The control that takes it.</param>
+    public void ForgetIfOutside(object? focused)
+    {
+        if (focused is SelectableTextBlock block && IsOutside(block))
+        {
+            Forget();
+        }
+    }
+
+    /// <summary>Forgets the selection, for another conversation.</summary>
+    public void Forget()
+    {
+        HideTouch();
+        Clear();
+        _blocks = [];
+    }
+
+    private bool IsOutside(SelectableTextBlock block)
+    {
+        return !_scroller.IsVisualAncestorOf(block);
+    }
+
     private bool Includes(SelectableTextBlock block)
     {
         int index = _blocks.IndexOf(block);
@@ -125,6 +176,7 @@ internal sealed partial class SpanSelection
         }
         Clear();
         _blocks = [.. _messages.GetLogicalDescendants().OfType<SelectableTextBlock>().Where(block => block.IsEffectivelyVisible)];
+        _pressing = true;
         if (e.ClickCount > 1 || _blocks.Count == 0)
         {
             return;
@@ -184,11 +236,11 @@ internal sealed partial class SpanSelection
         if (_dragging && _anchor is TextPoint anchor)
         {
             Select(anchor, e.GetPosition(_scroller));
-            if (Spans && !_parts.Any(part => _blocks[part.Block].IsFocused))
+            if (_parts.Count > 0 && !_parts.Any(part => _blocks[part.Block].IsFocused))
             {
-                // The focus on the text the drag started in, when the press was beside the texts, so that Ctrl+C
-                // reaches this view; moved from a text of the selection, it would clear that text's part.
-                _blocks[anchor.Block].Focus();
+                // The focus on a text of the selection, when the press was beside the texts, so that the field lets go
+                // of a selection of its own; moved from a text of the selection, it would clear that text's part.
+                _blocks[_parts.Any(part => part.Block == anchor.Block) ? anchor.Block : _parts[0].Block].Focus();
             }
         }
         StopDrag();
@@ -198,24 +250,15 @@ internal sealed partial class SpanSelection
         }
     }
 
-    private async void OnKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (!Spans || !IsCopy(e))
-        {
-            return;
-        }
-        e.Handled = true;
-        await Copying.ToClipboardAsync(_scroller, Text()).ConfigureAwait(true);
-    }
-
-    private static bool IsCopy(KeyEventArgs e)
-    {
-        return (e.Key == Key.C && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
-            || (e.Key == Key.Insert && e.KeyModifiers == KeyModifiers.Control);
-    }
-
+    // The end of a press, by its release or because the text under it was drawn again: what it selected is held, the
+    // word or the line of a double or triple click, which a text selects by itself, included.
     private void StopDrag()
     {
+        if (_pressing)
+        {
+            _held = _dragging ? Text() : _blocks.Select(block => block.SelectedText).FirstOrDefault(text => !string.IsNullOrEmpty(text)) ?? "";
+        }
+        _pressing = false;
         _dragging = false;
         _anchor = null;
         _scrolling.Stop();
@@ -293,6 +336,7 @@ internal sealed partial class SpanSelection
         {
             _blocks[part.Block].ClearSelection();
         }
+        _held = "";
         _parts = [];
     }
 

@@ -281,6 +281,14 @@ internal static class Wording
     /// <summary>Why a message is kept while the transcript shows a question or a plan waiting for the user.</summary>
     public const string QuestionWaits = "Claude attend ta réponse à une question : réponds-y (carte ci-dessus ou bouton Terminal), puis renvoie le message. Rien n'a été envoyé.";
 
+    /// <summary>What became of a copy.</summary>
+    /// <param name="copied">Whether the clipboard took the text.</param>
+    /// <returns>A word or a sentence.</returns>
+    public static string Copied(bool copied)
+    {
+        return copied ? "Copié" : "Rien n'a été copié : le presse-papiers est occupé. Réessaie.";
+    }
+
     /// <summary>What became of a message sent to a session.</summary>
     /// <param name="outcome">The outcome.</param>
     /// <returns>A sentence.</returns>

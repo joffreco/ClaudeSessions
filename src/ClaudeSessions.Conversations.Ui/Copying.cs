@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -112,8 +113,16 @@ internal static class Copying
         {
             return false;
         }
-        await clipboard.SetTextAsync(text).ConfigureAwait(true);
-        return true;
+        try
+        {
+            await clipboard.SetTextAsync(text).ConfigureAwait(true);
+            return true;
+        }
+        catch (Exception exception) when (exception is ExternalException or TimeoutException)
+        {
+            // Another program holds Windows' clipboard, which Avalonia has already asked for several times.
+            return false;
+        }
     }
 
     private static MenuItem Entry(string header, Func<Visual?> anchor, Func<string> text)

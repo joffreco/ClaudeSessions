@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using ClaudeSessions.Adapters.ClaudeCode;
 using ClaudeSessions.Core.Domain;
+using ClaudeSessions.Core.Transcripts.Application;
 using ClaudeSessions.Core.Transcripts.Domain;
 using ClaudeSessions.Tests.Fakes;
 using Xunit;
@@ -263,6 +264,29 @@ public sealed class JsonlTranscriptSourceTests
         Conversation? conversation = await new JsonlTranscriptSource(folder.Path).ReadAsync(Session);
 
         Assert.Equal(["Lance la revue", "Les relecteurs tournent.", "et ensuite ?", "Rapport reçu."], conversation!.Entries.Select(Describe));
+    }
+
+    /// <summary>
+    /// A subagent's end handed to Claude mid-turn is a queued_command attachment in the task-notification mode: it
+    /// gives the notice that names the agent and its status, as the user line that carries it between turns does.
+    /// </summary>
+    [Fact]
+    public async Task Reads_an_agent_end_handed_over_mid_turn()
+    {
+        using TempFolder folder = new();
+        const string notice = "<task-notification>\n<task-id>a859d35f16fd3dd99</task-id>\n<tool-use-id>toolu_01</tool-use-id>\n<status>completed</status>\n<summary>Agent \"Opus banc cache\" finished</summary>\n</task-notification>";
+        Write(
+            folder,
+            Prompt("p1", null, "Lance la revue"),
+            Reply("a1", "p1", "m1", new { type = "text", text = "Les relecteurs tournent." }),
+            Line(new { type = "attachment", uuid = "q1", parentUuid = "a1", isSidechain = false, timestamp = Time, attachment = new { type = "queued_command", prompt = notice, commandMode = "task-notification", origin = new { kind = "task-notification", producer = "session-task" } } }),
+            Reply("a2", "q1", "m2", new { type = "text", text = "Rapport reçu." }));
+
+        Conversation? conversation = await new JsonlTranscriptSource(folder.Path).ReadAsync(Session);
+
+        Notice end = Assert.Single(conversation!.Entries.OfType<Notice>());
+        Assert.Equal(["a859d35f16fd3dd99"], end.AgentIds);
+        Assert.Equal(AgentSignals.CompletedStatus, end.AgentStatus);
     }
 
     /// <summary>Read in tiny chunks, so that lines straddle them, a transcript gives the same conversation as read whole.</summary>

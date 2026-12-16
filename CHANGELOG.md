@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Added
 
+- **Banc d'avis** in the ☰ menu of Conversations, on Windows and Android, opens a panel over the view showing ollama-local's bench of second opinions: the question under way, each model's note per question and its total, and each answer's figures, note and text, read every 30 seconds from `~/.local/share/ollama-ask` through the bridge's new `Bench` root (`BenchPanel`, `BenchSource`, `BridgeRoots.Bench`, `AppSettings.BenchDirectory`). The entry shows only once « Modèle local (Ollama) » is ticked
 - A **Modèle** entry in the ✦ menu of Conversations, on Windows and Android, opens the models of the tab's program, the current one ticked: Opus, Sonnet and Haiku in a Claude tab (`/model <alias>`, the current one from the status line's `model.id`, `StatusLine.ModelId`), the Ollama server's models that can call tools in an Ollama tab (`/modele <name>`), listed by ClaudeSessions through the new `models` command (`ISessionCommands.ListLocalModelsAsync`, `ILocalModelCatalog`, `OllamaModelCatalog`, `ModelChoice`). The ✦ menu now shows in Ollama tabs too, with Continuer, Compacter, Modèle and Effacer la conversation (`TabKindTraits.HasStarCommands`, `ModelCommand`, `RunsOwnerSkills`, `TakesImages`); the menu's code is renamed from quick to star (`StarCommands`, `StarCommand`). The Ollama list needs ClaudeSessions' own update
 - A finger selects text in Conversations as on Android: a long press selects a word, two handles extend the selection across blocks and messages, scrolling at the edges, and a bar offers Copier and Tout sélectionner; a tap elsewhere ends it. A swipe that started on a text used to select a little of it, and each text kept its own part, so several stayed selected at once (`SpanSelection.Touch.cs`, `SpanSelectionRules.Word`). A long press on one of your messages keeps its rewind menu (`SpanSelection.KeepMenu`)
 - **Joindre des images** in the ✦ menu of an Ollama tab (`TabKindTraits.Ollama.TakesImages`): ollama-connector (ollama-local repo) takes the images' path lines out of the message and sends the files in its `images` to a model whose capabilities hold `vision`, such as gemma4 or mistral-small3.2, and refuses the message with any other model, naming those that would see them
@@ -151,6 +152,8 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 - The temporary `[measure]` logs of the Android app (UI held, polling, transcript reads)
 
 ### Fixed
+
+- A subagent that finished while Claude worked no longer stays « en cours » in Conversations, its time still counting: Claude Code hands its end notice mid-turn as a `queued_command` attachment in the `task-notification` mode, which the transcript reader skipped (`TranscriptLineParser.TaskNotificationMode`), and its meta, read at launch, was read again only on a new signal. The notice is now read like the one between turns, the transcript snapshots move to format version 6 to be read again, and a running agent's meta is read again until it says it finished (`AgentTracker`)
 
 - A locked phone showing a working tab no longer keeps Conversations redrawing its window: the spinners stand still while the app is out of sight (`Spinner.Paused`), 12 % of a core down to 0.2 % on a Pixel 8
 

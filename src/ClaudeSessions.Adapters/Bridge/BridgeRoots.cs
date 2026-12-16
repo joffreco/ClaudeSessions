@@ -15,4 +15,8 @@ namespace ClaudeSessions.Adapters.Bridge;
 /// The ~/ministral/.conversations folder, holding the conversations of the tabs that chat with the local model;
 /// null from a bridge older than those tabs. Sent under its former name, which the devices already read.
 /// </param>
-public sealed record BridgeRoots(string Projects, string StatusLines, string SessionRecords, string Workspace, string TabStates, [property: JsonPropertyName("Ministral")] string? Ollama = null);
+/// <param name="Bench">
+/// The ~/.local/share/ollama-ask folder, where ollama-local's bench of second opinions keeps its answers and notes;
+/// null from a bridge older than the bench, which hides the Banc panel.
+/// </param>
+public sealed record BridgeRoots(string Projects, string StatusLines, string SessionRecords, string Workspace, string TabStates, [property: JsonPropertyName("Ministral")] string? Ollama = null, string? Bench = null);

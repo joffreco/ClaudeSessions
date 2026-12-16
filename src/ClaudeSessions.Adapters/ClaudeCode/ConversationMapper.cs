@@ -46,7 +46,8 @@ internal static partial class ConversationMapper
                 TranscriptLineParser.User => FromUser(record),
                 TranscriptLineParser.System => FromSystem(record),
                 // A message typed while Claude works is recorded as a queued_command attachment, not a user line; a
-                // subagent's report handed over mid-turn is one too, flagged isMeta like the user line it is otherwise.
+                // subagent's report handed over mid-turn is one too, flagged isMeta like the user line it is otherwise,
+                // and so is a background task's end notice handed over mid-turn, kept as the notice it is otherwise.
                 _ when record.AttachmentType == TranscriptLineParser.QueuedCommand && (includeSidechain || !record.IsSidechain) && !record.IsMeta && record.Text is { Length: > 0 } queued => Classify(record.Timestamp, queued),
                 _ => null,
             };

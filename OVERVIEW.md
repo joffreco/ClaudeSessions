@@ -32,6 +32,7 @@
 - Shortcuts: new tab, new tab in chosen folder, close, reopen, new window, next/previous tab, copy/paste, zoom (README.md, src/ClaudeSessions.Windows/Hosting/KeyboardRouter.cs)
 - Sync: hook records read every 30 s and on window close or quit, waiting at most 2 s (README.md, src/ClaudeSessions.Core/Application/SessionSynchronizer.cs)
 - Local model tabs: Ollama (ex-Ministral) tab is a terminal here, a conversation in Conversations; offered in the ☰ menus only once « Modèle local (Ollama) » is ticked, off by default, one choice per app (LocalModelSwitch, ConversationLayout.LocalModel); Fil button shows the thread, <session>.detail.jsonl (uncommitted) (README.md, OllamaConnector/)
+- Banc d'avis: ☰ menu panel, offered only once « Modèle local (Ollama) » is ticked, showing ollama-local's bench of second opinions (question under way, notes per model and question, each answer's detail), read from ~/.local/share/ollama-ask through the bridge root Bench (README.md, src/ClaudeSessions.Conversations.Ui/BenchPanel.cs, src/ClaudeSessions.Adapters/Bench/BenchSource.cs)
 - Colors: Conversations' palette names each color in words (white, yellow…); Sessions draws no Markdown, Claude Code colors its terminals (src/ClaudeSessions.Conversations.Ui/Palette.cs)
 
 ## Data
@@ -57,5 +58,4 @@
 - claude-tabs, hottabs: other tools of the owner around Claude Code sessions and tabs; not referenced in this repo (map.md of joff-ecosystem)
 
 ## Unknowns
-- Tracked bytecode: icon/__pycache__/make_icon.cpython-313.pyc is committed; whether intended was not established (git ls-files)
 - CI: no workflow file found (git ls-files)

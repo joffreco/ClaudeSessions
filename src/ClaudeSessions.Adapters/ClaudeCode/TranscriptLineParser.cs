@@ -37,6 +37,9 @@ internal static class TranscriptLineParser
     /// <summary>The attachment type of a message typed while Claude worked, which Claude Code hands it mid-turn.</summary>
     public const string QueuedCommand = "queued_command";
 
+    /// <summary>The command mode of a queued_command attachment that hands Claude a background task's end mid-turn.</summary>
+    public const string TaskNotificationMode = "task-notification";
+
     private const string Ellipsis = "…";
 
     /// <summary>Reads one line of a transcript.</summary>
@@ -225,14 +228,15 @@ internal static class TranscriptLineParser
 
     // An attachment line links the chain; a skill_listing one also lists the skills, names apart and
     // "- name: description" lines in its content; a queued_command one holds a message typed while Claude worked,
-    // or, flagged isMeta in the attachment, a message of another agent handed to Claude mid-turn.
+    // or, flagged isMeta in the attachment, a message of another agent handed to Claude mid-turn, or, in the
+    // task-notification mode, the notice of a background task's end handed to Claude mid-turn.
     private static TranscriptRecord Attachment(JsonElement root, string kind, string uuid, JsonElement attachment)
     {
         string type = Text(attachment, "type");
         string? content = type switch
         {
             "skill_listing" => Text(attachment, "content"),
-            QueuedCommand when Text(attachment, "commandMode") is "prompt" or "" && attachment.TryGetProperty("prompt", out JsonElement prompt) && prompt.ValueKind == JsonValueKind.String
+            QueuedCommand when Text(attachment, "commandMode") is "prompt" or "" or TaskNotificationMode && attachment.TryGetProperty("prompt", out JsonElement prompt) && prompt.ValueKind == JsonValueKind.String
                 => CappedString(prompt),
             _ => null,
         };

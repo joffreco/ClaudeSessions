@@ -37,6 +37,7 @@ internal static class Snapshot
         int tab = ValueAfter(args, "--tab") is string number ? int.Parse(number, CultureInfo.InvariantCulture) : 0;
         bool rewind = args.Contains("--rewind");
         bool consignes = args.Contains("--consignes");
+        bool bench = args.Contains("--bench");
         double[]? drag = ValueAfter(args, "--drag")?.Split(',').Select(value => double.Parse(value, CultureInfo.InvariantCulture)).ToArray();
         double[]? away = ValueAfter(args, "--away")?.Split(',').Select(value => double.Parse(value, CultureInfo.InvariantCulture)).ToArray();
         int last = away is { Length: 2 } ? 14 : 9;
@@ -88,6 +89,17 @@ internal static class Snapshot
                     send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 }
             }
+            if (ticks == 6 && bench && Menu(window) is (Button menuButton, MenuFlyout menu))
+            {
+                menu.ShowAt(menuButton);  // filled as it opens, once the services are there
+            }
+            if (ticks == 7 && bench && Menu(window) is (_, MenuFlyout opened))
+            {
+                MenuItem? entry = opened.Items.OfType<MenuItem>().FirstOrDefault(item => item.Header as string == "Banc d'avis");
+                opened.Hide();
+                entry?.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Console.WriteLine(entry is null ? "[bench] no Banc d'avis entry: the roots name no bench folder" : "[bench] opened");
+            }
             if (ticks == 7 && consignes)
             {
                 Button? open = window.GetVisualDescendants().OfType<Button>().FirstOrDefault(candidate => candidate.Content is string text && text.StartsWith("Consignes", StringComparison.Ordinal));
@@ -117,6 +129,12 @@ internal static class Snapshot
     }
 
     // The conversation's scroller: the tallest one holding texts.
+    private static (Button, MenuFlyout)? Menu(Window window)
+    {
+        return window.GetVisualDescendants().OfType<Button>().FirstOrDefault(candidate => AutomationProperties.GetName(candidate) == "Menu" && candidate.IsEffectivelyVisible) is Button button
+            && button.Flyout is MenuFlyout flyout ? (button, flyout) : null;
+    }
+
     private static ScrollViewer? Thread(Window window)
     {
         return window.GetVisualDescendants().OfType<ScrollViewer>().Where(viewer => viewer.GetVisualDescendants().OfType<SelectableTextBlock>().Any()).MaxBy(viewer => viewer.Extent.Height);

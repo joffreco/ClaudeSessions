@@ -25,7 +25,7 @@ public sealed class TranscriptSnapshots
     public static readonly TimeSpan Expiry = TimeSpan.FromDays(7);
 
     // Bump whenever what is written changes: an older snapshot is then ignored and read again.
-    private const int FormatVersion = 5;
+    private const int FormatVersion = 6;
     private const string Magic = "CSTS";
     private const string Extension = ".snapshot";
     private const string TailMagic = "CSTL";

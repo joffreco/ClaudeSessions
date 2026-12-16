@@ -195,6 +195,7 @@ public sealed class MainView : UserControl
     private bool _hooked;
     private bool _sending;
     private bool _terminalOpen;
+    private bool _benchOpen;
     private bool _updating;
 
     /// <summary>Creates the view; it connects once shown.</summary>
@@ -758,6 +759,10 @@ public sealed class MainView : UserControl
                     Launch(AppPaths.ConsignesExecutable);
                 }
             }));
+        }
+        if (_localModel && _services?.Bench is not null)
+        {
+            flyout.Items.Add(MenuEntry("Banc d'avis", true, () => _ = OpenBenchAsync()));
         }
         flyout.Items.Add(new Separator());
         flyout.Items.Add(MenuEntry("Vérifier les mises à jour", true, () => _ = UpdateAsync()));
@@ -2923,6 +2928,24 @@ public sealed class MainView : UserControl
                 return;
             }
             await Task.Delay(FollowDelay).ConfigureAwait(true);
+        }
+    }
+
+    // Shows ollama-local's bench of second opinions over the view, until it is closed; only with the local model on.
+    private async Task OpenBenchAsync()
+    {
+        if (_benchOpen || !_localModel || _services?.Bench is not Adapters.Bench.BenchSource bench)
+        {
+            return;
+        }
+        _benchOpen = true;
+        try
+        {
+            await BenchPanel.ShowAsync(_root, bench).ConfigureAwait(true);
+        }
+        finally
+        {
+            _benchOpen = false;
         }
     }
 

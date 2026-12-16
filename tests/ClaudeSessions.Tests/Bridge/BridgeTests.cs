@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ClaudeSessions.Adapters;
+using ClaudeSessions.Adapters.Bench;
 using ClaudeSessions.Adapters.Bridge;
 using ClaudeSessions.Adapters.ClaudeCode;
 using ClaudeSessions.Adapters.Files;
@@ -42,7 +43,8 @@ public sealed class BridgeTests : IDisposable
             Path.Combine(_home.Path, "session-tabs"),
             Path.Combine(_home.Path, "workspace.json"),
             Path.Combine(_home.Path, "tab-states.json"),
-            Path.Combine(_home.Path, "ministral", ".conversations"));
+            Path.Combine(_home.Path, "ministral", ".conversations"),
+            Path.Combine(_home.Path, "ollama-ask"));
         _bridgeCertificates = BridgeCertificates.LoadOrCreate(_certificates.Path);
         _server = new BridgeServer(_bridgeCertificates, _roots, _commands, images: new BridgeImages(Path.Combine(_home.Path, "session-images"), "/home/joff/.claude/session-images"));
         _server.Start(0, IPAddress.Loopback);
@@ -115,6 +117,21 @@ public sealed class BridgeTests : IDisposable
 
         Assert.Equal("Bonjour", Assert.IsType<UserPrompt>(Assert.Single(conversation!.Entries)).Text);
         Assert.Throws<IOException>(() => new RemoteFileAccess(connection).Read(notes, 0, 100));
+    }
+
+    /// <summary>The device reads the bench of second opinions in its folder, and nothing beside it.</summary>
+    [Fact]
+    public async Task Reads_the_bench_folder_only()
+    {
+        _home.Write("ollama-ask/reponses.jsonl", "{\"model\": \"qwen3:1.7b\", \"question\": \"cache\", \"answer\": \"Rien.\"}\n");
+        string beside = _home.Write("ollama-ask-notes.txt", "privé");
+        using BridgeConnection connection = Connect();
+        BridgeRoots roots = await connection.HelloAsync();
+
+        BenchState state = new BenchSource(roots.Bench!, new RemoteFileAccess(connection)).Read();
+
+        Assert.Equal("Rien.", Assert.Single(state.Answers).Answer);
+        Assert.Throws<IOException>(() => new RemoteFileAccess(connection).Read(beside, 0, 100));
     }
 
     /// <summary>The folder of the Ollama conversations goes under its former name, which devices already installed read.</summary>

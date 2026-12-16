@@ -48,6 +48,9 @@ public sealed record ConversationServices(
     /// <summary>Gets the consignes the sessions deposit, shown above the messages; null where they cannot be read.</summary>
     public Adapters.Consignes.ConsigneDesk? Consignes { get; init; }
 
+    /// <summary>Gets ollama-local's bench of second opinions, shown in the Banc panel; null where the bridge names no folder for it.</summary>
+    public Adapters.Bench.BenchSource? Bench { get; init; }
+
     /// <summary>Gets the system's voice typing, turned on with Space in the empty field; null where there is none.</summary>
     public IVoiceTyping? VoiceTyping { get; init; }
 
@@ -103,6 +106,9 @@ public sealed record ConversationServices(
             // A bridge older than the published states names no file: no tab state, as before them.
             new TabStateFile(roots.TabStates ?? "", files),
             new PermissionPromptFiles(roots.SessionRecords, files),
-            new CompactionSignalFiles(roots.SessionRecords, files));
+            new CompactionSignalFiles(roots.SessionRecords, files))
+        {
+            Bench = roots.Bench is string bench ? new Adapters.Bench.BenchSource(bench, files) : null,
+        };
     }
 }

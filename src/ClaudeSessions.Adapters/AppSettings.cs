@@ -71,6 +71,9 @@ public sealed record AppSettings
     /// <summary>Folder where ollama-connector keeps its conversations, one file per session, as Windows sees it.</summary>
     public string OllamaChatsDirectory => WindowsPathOf(OllamaCwd + "/.conversations");
 
+    /// <summary>Folder where ollama-local's bench of second opinions (ollama-ask --record) keeps its answers and notes, as Windows sees it.</summary>
+    public string BenchDirectory => WindowsPathOf(WslHome.TrimEnd('/') + "/.local/share/ollama-ask");
+
     /// <summary>Folder where the sessions deposit their consignes, as Windows sees it.</summary>
     public string ConsignesDirectory => WindowsPathOf(WslHome.TrimEnd('/') + "/.claude/consignes");
 

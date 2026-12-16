@@ -107,7 +107,7 @@ internal sealed class App : Application, IDisposable
             certificates = BridgeCertificates.LoadOrCreate(AppPaths.BridgeFolder);
             BridgeServer bridge = new(
                 certificates,
-                new BridgeRoots(settings.ProjectsDirectory, settings.StatusLinesDirectory, AppPaths.SessionRecordsFolder, AppPaths.WorkspaceFile, AppPaths.TabStatesFile, settings.OllamaChatsDirectory),
+                new BridgeRoots(settings.ProjectsDirectory, settings.StatusLinesDirectory, AppPaths.SessionRecordsFolder, AppPaths.WorkspaceFile, AppPaths.TabStatesFile, settings.OllamaChatsDirectory, settings.BenchDirectory),
                 commands,
                 images: new BridgeImages(settings.WindowsPathOf(settings.SessionImagesFolder), settings.SessionImagesFolder));
             bridge.Start(settings.BridgePort);

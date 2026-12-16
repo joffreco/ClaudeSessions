@@ -13,7 +13,7 @@ namespace ClaudeSessions.Conversations.Ui;
 /// Follows the subagents of the shown session, reading as little as their state allows, the phone reading through
 /// the bridge. The session's own transcript, read anyway, gives every signal but an agent's meta and its own
 /// records. An agent is read once when first seen and once more after each signal that names it; then, while it
-/// runs, its tail on each tick (at most <see cref="MaxReadsPerTick"/> agents, the others in turn); stopped by silence
+/// runs, its tail on each tick, with its meta until that says it finished (at most <see cref="MaxReadsPerTick"/> agents, the others in turn); stopped by silence
 /// or by a resumed session's notice, every <see cref="StoppedPeriod"/>, until its last record is a day old; done,
 /// killed or stopped by the user, not again until a signal names it. An agent that ended before the last turn is
 /// never shown, so never read; those that may still run are read first, the newest first.
@@ -56,7 +56,9 @@ internal sealed class AgentTracker
         foreach (string id in Rotate(due).Take(MaxReadsPerTick))
         {
             Known known = _known.TryGetValue(id, out Known? before) ? before : new Known();
-            if (known.Meta is null || known.Signals != named[id])
+            // The meta is read again while it does not say the agent finished: should Claude Code hand its end in a
+            // form the transcript reader misses, the meta still tells it.
+            if (known.Meta is not { Finished: true } || known.Signals != named[id])
             {
                 known.Meta = await transcripts.ReadAgentMetaAsync(main.Session, id).ConfigureAwait(true) ?? known.Meta;
             }

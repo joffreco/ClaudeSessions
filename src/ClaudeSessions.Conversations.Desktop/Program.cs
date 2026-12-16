@@ -109,7 +109,7 @@ internal static class Program
             return WslRoots();
         }
         AppSettings settings = AppSettingsFile.Load(AppPaths.SettingsFile, WslDefaultDistribution.Read());
-        return new BridgeRoots(settings.ProjectsDirectory, settings.StatusLinesDirectory, AppPaths.SessionRecordsFolder, AppPaths.WorkspaceFile, AppPaths.TabStatesFile, settings.OllamaChatsDirectory);
+        return new BridgeRoots(settings.ProjectsDirectory, settings.StatusLinesDirectory, AppPaths.SessionRecordsFolder, AppPaths.WorkspaceFile, AppPaths.TabStatesFile, settings.OllamaChatsDirectory, settings.BenchDirectory);
     }
 
     // The WSL files of the sessions, and the workspace that ClaudeSessions keeps for the Windows user.
@@ -123,6 +123,6 @@ internal static class Program
                 .FirstOrDefault(File.Exists)
             ?? "workspace.json";
         string tabStates = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(workspace))!, "tab-states.json");
-        return new BridgeRoots(Path.Combine(claude, "projects"), Path.Combine(claude, "session-status"), Path.Combine(claude, "session-tabs"), workspace, tabStates, Path.Combine(home, "ministral", ".conversations"));
+        return new BridgeRoots(Path.Combine(claude, "projects"), Path.Combine(claude, "session-status"), Path.Combine(claude, "session-tabs"), workspace, tabStates, Path.Combine(home, "ministral", ".conversations"), Path.Combine(home, ".local", "share", "ollama-ask"));
     }
 }
